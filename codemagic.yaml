@@ -50,6 +50,24 @@ workflows:
         script: agvtool new-version -all "$BUILD_NUMBER"
       - name: Create signed iPhone package
         script: xcode-project build-ipa --project LIFECORE.xcodeproj --scheme LIFECORE
+      - name: Verify iPhone family in the signed package
+        script: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+          from zipfile import ZipFile
+
+          packages = list(Path("build/ios/ipa").glob("*.ipa"))
+          if len(packages) != 1:
+              raise SystemExit(f"Expected one signed iPhone package, found {len(packages)}")
+          with ZipFile(packages[0]) as package:
+              for relative in ("Info.plist", "PlugIns/LIFECOREWidget.appex/Info.plist"):
+                  plist = plistlib.loads(package.read(f"Payload/LIFECORE.app/{relative}"))
+                  family = plist.get("UIDeviceFamily")
+                  if family != [1]:
+                      raise SystemExit(f"{relative}: expected iPhone-only device family [1], got {family!r}")
+                  print(f"{plist['CFBundleIdentifier']}: iPhone device family verified")
+          PY
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
