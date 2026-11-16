@@ -1,0 +1,61 @@
+workflows:
+  ios-simulator:
+    name: LIFECORE iPhone Simulator
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build iPhone app and widget
+        script: |
+          set -o pipefail
+          xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee compile.log
+      - name: Run logic checks on iPhone Simulator
+        script: |
+          set -o pipefail
+          device_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPhone") and d["isAvailable"]))')
+          xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE \
+            -destination "platform=iOS Simulator,id=$device_id" -derivedDataPath build \
+            -resultBundlePath verification.xcresult CODE_SIGNING_ALLOWED=NO test | tee tests.log
+    artifacts:
+      - build/Build/Products/Debug-iphonesimulator/LIFECORE.app
+      - "*.log"
+      - verification.xcresult
+  ios-testflight-internal:
+    name: LIFECORE TestFlight Internal Only
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: lifecore-testflight
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.yutakaueno.lifecore
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Apply profiles for app and widget
+        script: |
+          xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true}'
+      - name: Set build number for both targets
+        script: agvtool new-version -all "$BUILD_NUMBER"
+      - name: Create signed iPhone package
+        script: xcode-project build-ipa --project LIFECORE.xcodeproj --scheme LIFECORE
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
+        submit_to_app_store: false
+

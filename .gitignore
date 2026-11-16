@@ -1,0 +1,12 @@
+LIFECORE.xcodeproj/
+App/Info.plist
+Widget/Info.plist
+build/
+*.xcresult
+*.log
+*.ipa
+*.p8
+*.p12
+*.mobileprovision
+.DS_Store
+
