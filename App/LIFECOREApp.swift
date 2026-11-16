@@ -8,18 +8,21 @@ struct LIFECOREApp: App {
     @ObservedObject private var inbox = NotificationRouter.sharedRoute
     @Environment(\.scenePhase) private var scenePhase
 
-    private enum Tab: Hashable { case today, tasks }
+    private enum Tab: Hashable { case web, today, tasks }
 
-    @State private var tab: Tab = .today
+    @State private var tab: Tab = .web
     @State private var taskPath: [UUID] = []
 
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
+                LIFECOREWebScreen()
+                    .tabItem { Label("LIFECORE", systemImage: "square.grid.2x2") }
+                    .tag(Tab.web)
                 NavigationStack {
                     TodayScreen(model: model)
                 }
-                .tabItem { Label("今日", systemImage: "calendar") }
+                .tabItem { Label("予定ウィジェット", systemImage: "calendar") }
                 .tag(Tab.today)
                 NavigationStack(path: $taskPath) {
                     TaskList(model: model)
@@ -27,7 +30,7 @@ struct LIFECOREApp: App {
                             TaskDetail(model: model, id: id)
                         }
                 }
-                .tabItem { Label("タスク", systemImage: "checklist") }
+                .tabItem { Label("端末タスク", systemImage: "checklist") }
                 .tag(Tab.tasks)
             }
             .tint(.indigo)
