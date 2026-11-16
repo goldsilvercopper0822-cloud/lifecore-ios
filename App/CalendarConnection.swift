@@ -1,0 +1,138 @@
+import Foundation
+import Security
+
+enum CalendarConnection {
+    private static let host = "ohmkun1.tail30f179.ts.net"
+    static let site = URL(string: "https://\(host)/static/lifecore-main30.html?ui=20261030-shell96#calendar")!
+
+    enum Failure: LocalizedError {
+        case invalidToken, unauthorized, forbidden, response(Int), invalidData, keychain(OSStatus)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidToken: return "既存のLIFECORE APIトークンを入力してください。"
+            case .unauthorized: return "LIFECOREが認証を拒否しました。既存のAPIトークンを確認してください。"
+            case .forbidden: return "この接続には予定を読み取る権限がありません。"
+            case .response(let code): return "LIFECOREから予定を取得できませんでした（HTTP \(code)）。"
+            case .invalidData: return "予定データの形式を確認できませんでした。"
+            case .keychain(let status): return "接続設定を端末に保存できませんでした（\(status)）。"
+            }
+        }
+    }
+
+    static func fetch(token: String, now: Date = .now) async throws -> [ScheduleItem] {
+        guard !token.isEmpty else { throw Failure.invalidToken }
+        guard let day = JapanTime.calendar.dateInterval(of: .day, for: now) else { throw Failure.invalidData }
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = JapanTime.zone
+        var url = URLComponents()
+        url.scheme = "https"
+        url.host = host
+        url.path = "/api/calendar/events"
+        url.percentEncodedQuery = [("start", day.start), ("end", day.end.addingTimeInterval(86400))].map { name, date in
+            let value = formatter.string(from: date)
+            return "\(name)=\(value.replacingOccurrences(of: "+", with: "%2B"))"
+        }.joined(separator: "&")
+        guard let address = url.url else { throw Failure.invalidData }
+        var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw Failure.invalidData }
+        switch http.statusCode {
+        case 200: return try decode(data)
+        case 401: throw Failure.unauthorized
+        case 403: throw Failure.forbidden
+        default: throw Failure.response(http.statusCode)
+        }
+    }
+
+    static func decode(_ data: Data) throws -> [ScheduleItem] {
+        struct Result: Decodable {
+            struct Event: Decodable {
+                struct Boundary: Decodable {
+                    let date: String?
+                    let dateTime: String?
+
+                    func parsed() -> Date? {
+                        if let date { return JapanTime.day(date) }
+                        guard let dateTime else { return nil }
+                        let formatter = ISO8601DateFormatter()
+                        if let value = formatter.date(from: dateTime) { return value }
+                        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                        return formatter.date(from: dateTime)
+                    }
+                }
+
+                let id: String
+                let summary: String?
+                let start: Boundary
+                let end: Boundary
+            }
+
+            let items: [Event]
+        }
+
+        guard let result = try? JSONDecoder().decode(Result.self, from: data) else { throw Failure.invalidData }
+        var seen: Set<String> = []
+        let items = try result.items.compactMap { event -> ScheduleItem? in
+            guard let start = event.start.parsed(), let end = event.end.parsed(), end >= start else {
+                throw Failure.invalidData
+            }
+            guard seen.insert(event.id).inserted else { return nil }
+            return ScheduleItem(id: event.id, title: event.summary ?? "無題の予定", start: start,
+                                end: max(end, start.addingTimeInterval(1)), allDay: event.start.date != nil)
+        }
+        return items
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+}
+
+enum CalendarToken {
+    private static let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "com.yutakaueno.lifecore.calendar",
+        kSecAttrAccount as String: "owner"
+    ]
+
+    static func read() -> String? {
+        var readQuery = query
+        readQuery[kSecReturnData as String] = true
+        readQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(readQuery as CFDictionary, &value) == errSecSuccess,
+              let bytes = value as? Data else { return nil }
+        return String(data: bytes, encoding: .utf8)
+    }
+
+    static func save(_ token: String) throws {
+        let data = Data(token.utf8)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw CalendarConnection.Failure.keychain(status) }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let created = SecItemAdd(item as CFDictionary, nil)
+        guard created == errSecSuccess else { throw CalendarConnection.Failure.keychain(created) }
+    }
+
+    static func delete() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw CalendarConnection.Failure.keychain(status)
+        }
+    }
+}
+

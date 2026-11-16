@@ -1,0 +1,69 @@
+import SwiftUI
+
+@main
+@MainActor
+struct LIFECOREApp: App {
+    @UIApplicationDelegateAdaptor(NotificationRouter.self) private var delegate
+    @StateObject private var model = AppModel()
+    @ObservedObject private var inbox = NotificationRouter.sharedRoute
+    @Environment(\.scenePhase) private var scenePhase
+
+    private enum Tab: Hashable { case today, tasks }
+
+    @State private var tab: Tab = .today
+    @State private var taskPath: [UUID] = []
+
+    var body: some Scene {
+        WindowGroup {
+            TabView(selection: $tab) {
+                NavigationStack {
+                    TodayScreen(model: model)
+                }
+                .tabItem { Label("今日", systemImage: "calendar") }
+                .tag(Tab.today)
+                NavigationStack(path: $taskPath) {
+                    TaskList(model: model)
+                        .navigationDestination(for: UUID.self) { id in
+                            TaskDetail(model: model, id: id)
+                        }
+                }
+                .tabItem { Label("タスク", systemImage: "checklist") }
+                .tag(Tab.tasks)
+            }
+            .tint(.indigo)
+            .environment(\.locale, Locale(identifier: "ja_JP"))
+            .environment(\.timeZone, JapanTime.zone)
+            .onOpenURL { url in
+                if let route = AppRoute(url: url) { open(route) }
+            }
+            .onChange(of: inbox.route, initial: true) { _, route in
+                guard let route else { return }
+                open(route)
+                inbox.route = nil
+            }
+            .task(id: scenePhase) {
+                guard scenePhase == .active else { return }
+                model.reconcileReminders()
+                if model.connected { await model.refreshCalendar() }
+            }
+            .alert("LIFECORE", isPresented: Binding(
+                get: { model.alert != nil }, set: { if !$0 { model.alert = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.alert ?? "")
+            }
+        }
+    }
+
+    private func open(_ route: AppRoute) {
+        switch route {
+        case .today:
+            tab = .today
+        case .task(let id):
+            tab = .tasks
+            taskPath = [id]
+        }
+    }
+}
+
