@@ -20,13 +20,13 @@ struct LIFECOREApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
-                LIFECOREWebScreen { tab = .tasks }
-                    .tabItem { Label("LIFECORE", systemImage: "square.grid.2x2") }
+                LIFECOREWebScreen(openSection: openSection)
+                    .tabItem { Label("今の行動", systemImage: "house") }
                     .tag(Tab.web)
                 NavigationStack {
                     TodayScreen(model: model)
                 }
-                .tabItem { Label("予定ウィジェット", systemImage: "calendar") }
+                .tabItem { Label("カレンダー", systemImage: "calendar") }
                 .tag(Tab.today)
                 NavigationStack(path: $taskPath) {
                     TaskList(model: model)
@@ -37,7 +37,7 @@ struct LIFECOREApp: App {
                 .tabItem { Label("タスク", systemImage: "checklist") }
                 .tag(Tab.tasks)
             }
-            .tint(.indigo)
+            .tint(.blue)
             .environment(\.locale, Locale(identifier: "ja_JP"))
             .environment(\.timeZone, JapanTime.zone)
             .onOpenURL { url in
@@ -63,6 +63,16 @@ struct LIFECOREApp: App {
             } message: {
                 Text(model.alert ?? "")
             }
+        }
+    }
+
+    private func openSection(_ section: LIFECORESection) {
+        switch section {
+        case .tasks:
+            taskPath = NavigationPath()
+            tab = .tasks
+        case .calendar:
+            tab = .today
         }
     }
 

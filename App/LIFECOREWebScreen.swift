@@ -12,13 +12,17 @@ enum LIFECOREWebAddress {
     }
 }
 
+enum LIFECORESection: String {
+    case tasks, calendar
+}
+
 struct LIFECOREWebScreen: View {
-    let openTasks: () -> Void
+    let openSection: (LIFECORESection) -> Void
     @State private var failure: String?
     @State private var attempt = 0
 
     var body: some View {
-        LIFECOREWebView(failure: $failure, openTasks: openTasks)
+        LIFECOREWebView(failure: $failure, openSection: openSection)
             .id(attempt)
             .overlay {
                 if let failure {
@@ -43,29 +47,35 @@ struct LIFECOREWebScreen: View {
 
 private struct LIFECOREWebView: UIViewRepresentable {
     @Binding var failure: String?
-    let openTasks: () -> Void
+    let openSection: (LIFECORESection) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(failure: $failure, openTasks: openTasks)
+        Coordinator(failure: $failure, openSection: openSection)
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
-        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "openTasks")
+        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "openSection")
         configuration.userContentController.addUserScript(WKUserScript(
             source: """
             (() => {
-                const open = () => window.webkit.messageHandlers.openTasks.postMessage("tasks");
+                const { hostname, pathname } = window.location;
+                if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html") return;
+                const section = value => value === "tasks" || value === "calendar";
+                const open = value => window.webkit.messageHandlers.openSection.postMessage(value);
                 document.addEventListener("click", event => {
                     if (!(event.target instanceof Element)) return;
-                    if (!event.target.closest('[data-nav="tasks"], #dashboard-tasks-all')) return;
+                    const entry = event.target.closest("[data-nav], #dashboard-tasks-all");
+                    const target = entry?.id === "dashboard-tasks-all" ? "tasks" : entry?.dataset.nav;
+                    if (!section(target)) return;
                     event.preventDefault();
                     event.stopImmediatePropagation();
-                    open();
+                    open(target);
                 }, true);
                 window.addEventListener("hashchange", () => {
-                    if (window.location.hash === "#tasks") open();
+                    const target = window.location.hash.slice(1);
+                    if (section(target)) open(target);
                 });
             })();
             """,
@@ -80,29 +90,29 @@ private struct LIFECOREWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ browser: WKWebView, context: Context) {
-        context.coordinator.openTasks = openTasks
+        context.coordinator.openSection = openSection
     }
 
     static func dismantleUIView(_ browser: WKWebView, coordinator: Coordinator) {
-        browser.configuration.userContentController.removeScriptMessageHandler(forName: "openTasks", contentWorld: .defaultClient)
+        browser.configuration.userContentController.removeScriptMessageHandler(forName: "openSection", contentWorld: .defaultClient)
     }
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let failure: Binding<String?>
-        var openTasks: () -> Void
+        var openSection: (LIFECORESection) -> Void
 
-        init(failure: Binding<String?>, openTasks: @escaping () -> Void) {
+        init(failure: Binding<String?>, openSection: @escaping (LIFECORESection) -> Void) {
             self.failure = failure
-            self.openTasks = openTasks
+            self.openSection = openSection
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.name == "openTasks", message.frameInfo.isMainFrame,
-                  message.body as? String == "tasks", let url = message.frameInfo.request.url,
-                  LIFECOREWebAddress.contains(url),
-                  url.path == "/" || url.path == "/static/lifecore-main30.html" else { return }
-            openTasks()
+            guard message.name == "openSection", message.frameInfo.isMainFrame,
+                  let value = message.body as? String, let section = LIFECORESection(rawValue: value),
+                  let url = message.frameInfo.request.url, LIFECOREWebAddress.contains(url),
+                  url.path == "/static/lifecore-main30.html" else { return }
+            openSection(section)
         }
 
         func webView(
