@@ -4,6 +4,7 @@ struct TaskList: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicType
     @ObservedObject var model: AppModel
+    let active: Bool
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: TaskItem?
     @State private var importantOnly = false
@@ -103,7 +104,9 @@ struct TaskList: View {
             }
         }
         .navigationTitle("タスク")
-        .task(id: scope) { await server.refresh(scope) }
+        .task(id: active ? scope : nil) {
+            if active { await server.refresh(scope) }
+        }
         .refreshable { await server.refresh(scope) }
         .navigationDestination(for: ServerTask.self) { task in
             serverDetail(task)

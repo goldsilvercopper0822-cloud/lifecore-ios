@@ -165,7 +165,7 @@ struct LIFECOREApp: App {
             }
         case .tasks:
             NavigationStack(path: $taskPath) {
-                TaskList(model: model)
+                TaskList(model: model, active: service == .main && tab == .tasks)
                     .navigationDestination(for: UUID.self) { id in
                         TaskDetail(model: model, id: id)
                     }
