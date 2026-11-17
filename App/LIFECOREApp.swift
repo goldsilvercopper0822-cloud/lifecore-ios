@@ -58,6 +58,7 @@ struct LIFECOREApp: App {
                     ForEach(LIFECOREService.allCases, id: \.self) { entry in
                         if entry == service || visitedServices.contains(entry) {
                             serviceContent(entry)
+                                .zIndex(entry == service ? 1 : 0)
                                 .opacity(entry == service ? 1 : 0)
                                 .allowsHitTesting(entry == service)
                                 .accessibilityHidden(entry != service)
@@ -118,6 +119,7 @@ struct LIFECOREApp: App {
                 ForEach(Tab.allCases, id: \.self) { section in
                     if section == tab || visitedTabs.contains(section) {
                         content(for: section)
+                            .zIndex(section == tab ? 1 : 0)
                             .opacity(section == tab ? 1 : 0)
                             .allowsHitTesting(section == tab)
                             .accessibilityHidden(section != tab)
@@ -132,6 +134,7 @@ struct LIFECOREApp: App {
 
     private func webScreen(_ entry: LIFECOREService) -> some View {
         LIFECOREWebScreen(service: entry, destination: destinations[entry],
+                          isVisible: entry == service && (entry != .main || tab == .web),
                           openService: openService, openSection: openSection)
     }
 
@@ -172,6 +175,7 @@ struct LIFECOREApp: App {
 
     private func taskPanel(_ panel: LIFECOREPanel) -> some View {
         LIFECOREWebScreen(service: .main, destination: nil, panel: panel,
+                          isVisible: service == .main && tab == (panel == .calendar ? .today : .board),
                           openService: openService, openSection: openSection)
     }
 

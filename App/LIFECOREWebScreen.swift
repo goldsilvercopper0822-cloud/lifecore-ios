@@ -70,6 +70,7 @@ struct LIFECOREWebScreen: View {
     let service: LIFECOREService
     let destination: LIFECOREWebDestination?
     var panel: LIFECOREPanel? = nil
+    let isVisible: Bool
     let openService: (LIFECOREService, URL) -> Void
     let openSection: (LIFECORESection) -> Void
     @State private var failure: String?
@@ -77,7 +78,7 @@ struct LIFECOREWebScreen: View {
 
     var body: some View {
         LIFECOREWebView(failure: $failure, service: service, destination: destination, panel: panel,
-                        openService: openService, openSection: openSection)
+                        isVisible: isVisible, openService: openService, openSection: openSection)
             .id(attempt)
             .overlay {
                 if let failure {
@@ -105,6 +106,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
     let service: LIFECOREService
     let destination: LIFECOREWebDestination?
     var panel: LIFECOREPanel? = nil
+    let isVisible: Bool
     let openService: (LIFECOREService, URL) -> Void
     let openSection: (LIFECORESection) -> Void
 
@@ -120,6 +122,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
             if panel == .board { installBoardSelection(in: configuration) }
         }
         let browser = WKWebView(frame: .zero, configuration: configuration)
+        updateVisibility(of: browser)
         if let panel { browser.accessibilityIdentifier = "lifecore-panel-\(panel.rawValue)" }
         browser.allowsBackForwardNavigationGestures = true
         browser.navigationDelegate = context.coordinator
@@ -179,7 +182,14 @@ private struct LIFECOREWebView: UIViewRepresentable {
         ))
     }
 
+    private func updateVisibility(of browser: WKWebView) {
+        browser.isHidden = !isVisible
+        browser.isUserInteractionEnabled = isVisible
+        browser.accessibilityElementsHidden = !isVisible
+    }
+
     func updateUIView(_ browser: WKWebView, context: Context) {
+        updateVisibility(of: browser)
         context.coordinator.openService = openService
         context.coordinator.openSection = openSection
         if let destination, context.coordinator.destinationID != destination.id {
