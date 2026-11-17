@@ -1,0 +1,141 @@
+import SwiftUI
+
+enum DayTimelineLayout {
+    struct Event: Identifiable {
+        let item: ScheduleItem
+        let start: Double
+        let end: Double
+        let column: Int
+        let columns: Int
+
+        var id: String { item.id }
+    }
+
+    static func events(_ items: [ScheduleItem], interval: DateInterval) -> [Event] {
+        let dayEnd = interval.duration / 60
+        let segments = items.filter { !$0.allDay }.compactMap { item -> (ScheduleItem, Double, Double)? in
+            guard item.start < interval.end, item.end > interval.start else { return nil }
+            let minute = max(0, item.start.timeIntervalSince(interval.start) / 60)
+            let end = min(dayEnd, max(minute + 25, item.end.timeIntervalSince(interval.start) / 60))
+            return (item, minute, end)
+        }.sorted { a, b in
+            if a.1 != b.1 { return a.1 < b.1 }
+            if a.2 != b.2 { return a.2 > b.2 }
+            return a.0.id < b.0.id
+        }
+
+        var result: [Event] = []
+        var group: [(ScheduleItem, Double, Double, Int)] = []
+        var columnEnds: [Double] = []
+        var groupEnd = 0.0
+
+        func appendGroup() {
+            result += group.map {
+                Event(item: $0.0, start: $0.1, end: $0.2, column: $0.3, columns: columnEnds.count)
+            }
+        }
+
+        for (item, start, end) in segments {
+            if start >= groupEnd, !group.isEmpty {
+                appendGroup()
+                group.removeAll(keepingCapacity: true)
+                columnEnds.removeAll(keepingCapacity: true)
+                groupEnd = 0
+            }
+            let column = columnEnds.firstIndex(where: { $0 <= start }) ?? columnEnds.count
+            if column == columnEnds.count { columnEnds.append(end) }
+            else { columnEnds[column] = end }
+            groupEnd = max(groupEnd, end)
+            group.append((item, start, end, column))
+        }
+        appendGroup()
+        return result
+    }
+}
+
+struct DayTimeline: View {
+    let day: Date
+    let items: [ScheduleItem]
+    let openEvent: (ScheduleItem) -> Void
+
+    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 60
+    @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 55
+
+    var body: some View {
+        let allDay = items.filter(\.allDay)
+        let interval = JapanTime.calendar.dateInterval(of: .day, for: day)
+        let events = interval.map { DayTimelineLayout.events(items, interval: $0) } ?? []
+        let firstHour = min(8, Int(events.first?.start ?? 480) / 60)
+        VStack(spacing: 0) {
+            if !allDay.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack {
+                        Text("終日").font(.caption).foregroundStyle(.secondary)
+                        ForEach(allDay) { item in
+                            Button(item.title) { openEvent(item) }
+                                .font(.caption)
+                                .buttonStyle(.bordered)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 4)
+                }
+                Divider()
+            }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(0..<24) { hour in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(String(format: "%02d:00", hour))
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: gutter, alignment: .trailing)
+                                Divider()
+                            }
+                            .frame(height: hourHeight, alignment: .top)
+                            .id(hour)
+                        }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        GeometryReader { geometry in
+                            let usableWidth = max(1, geometry.size.width - gutter - 12)
+                            ForEach(events) { event in
+                                let width = usableWidth / CGFloat(event.columns)
+                                let height = CGFloat(event.end - event.start) / 60 * hourHeight
+                                Button { openEvent(event.item) } label: {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(event.item.title).font(.caption.weight(.semibold)).lineLimit(2)
+                                        if height >= 42 {
+                                            Text(event.item.timeLabel).font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                    .padding(.top, 3)
+                                    .clipped()
+                                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                                    .overlay(alignment: .leading) {
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(Color.accentColor).frame(width: 3)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("予定の詳細を表示")
+                                .frame(width: max(1, width - 3), height: max(1, height - 2))
+                                .offset(x: gutter + 8 + CGFloat(event.column) * width,
+                                        y: CGFloat(event.start) / 60 * hourHeight)
+                            }
+                        }
+                    }
+                    .padding(.top, 6)
+                    .padding(.trailing, 8)
+                }
+                .onChange(of: firstHour, initial: true) { _, hour in
+                    scroll.scrollTo(hour, anchor: .top)
+                }
+            }
+        }
+    }
+}

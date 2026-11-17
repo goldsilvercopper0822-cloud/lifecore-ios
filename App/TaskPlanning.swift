@@ -1,0 +1,148 @@
+import Foundation
+
+enum TaskPlanning {
+    struct UnscheduledTask: Decodable, Identifiable, Hashable {
+        let taskId: Int
+        let summary: String
+        let deadlineDate: String?
+
+        var id: Int { taskId }
+    }
+
+    struct DayFeed: Decodable {
+        struct Event: Decodable {
+            let id: String
+            let summary: String
+            let start: CalendarConnection.Boundary
+            let end: CalendarConnection.Boundary
+            let marker: Bool
+
+            var item: ScheduleItem? {
+                guard let startDate = start.parsed() else { return nil }
+                let endDate = end.parsed() ?? (marker ? startDate.addingTimeInterval(1) : startDate)
+                guard endDate > startDate else { return nil }
+                return ScheduleItem(id: "lifecore-" + id, title: summary, start: startDate,
+                                    end: endDate, allDay: start.date != nil)
+            }
+        }
+
+        let items: [Event]
+        let unscheduled: [UnscheduledTask]
+        let unscheduledCount: Int
+    }
+
+    struct Detail: Decodable {
+        let id: Int
+        let approved: Bool
+        let effectiveWorkState: String
+        let scheduleMode: String
+        let scheduleRevision: Int
+
+        var canSchedule: Bool {
+            approved && scheduleMode == "unscheduled" && effectiveWorkState != "completed"
+        }
+    }
+
+    struct ScheduleUpdate: Encodable {
+        let expectedRevision: Int
+        let mode = "timed"
+        let day: String
+        let clock: String
+        let endDay: String
+        let endClock: String
+        let acknowledged = true
+
+        enum CodingKeys: String, CodingKey {
+            case expectedRevision = "expected_revision"
+            case mode, day, clock, acknowledged
+            case endDay = "end_day", endClock = "end_clock"
+        }
+
+        init(revision: Int, start: Date, end: Date) throws {
+            let calendar = JapanTime.calendar
+            let startMinute = calendar.dateInterval(of: .minute, for: start)?.start ?? start
+            let endMinute = calendar.dateInterval(of: .minute, for: end)?.start ?? end
+            guard endMinute > startMinute else { throw PlanningFailure.invalidTimes }
+            expectedRevision = revision
+            day = TaskPlanning.dayString(startMinute)
+            endDay = TaskPlanning.dayString(endMinute)
+            let formatter = TaskPlanning.formatter("HH:mm")
+            clock = formatter.string(from: startMinute)
+            endClock = formatter.string(from: endMinute)
+        }
+    }
+
+    struct WorkUpdate: Encodable {
+        let expectedRevision: Int
+        let state: ServerWorkState.RawValue
+        let waitingReason: String?
+        let waitingFor: String?
+        let followUpDate: String?
+        let holdReason: String?
+        let reviewDate: String?
+
+        enum CodingKeys: String, CodingKey {
+            case expectedRevision = "expected_revision"
+            case state
+            case waitingReason = "waiting_reason", waitingFor = "waiting_for", followUpDate = "follow_up_date"
+            case holdReason = "hold_reason", reviewDate = "review_date"
+        }
+    }
+
+    enum PlanningFailure: LocalizedError {
+        case invalidTimes, taskUpdated
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidTimes: return "終了時刻は開始時刻より後にしてください。"
+            case .taskUpdated: return "タスクの予定または状態が変わりました。やることを開き直してください。"
+            }
+        }
+    }
+
+    static func dayString(_ day: Date) -> String {
+        formatter("yyyy-MM-dd").string(from: day)
+    }
+
+    private static func formatter(_ format: String) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = JapanTime.calendar
+        formatter.timeZone = JapanTime.zone
+        formatter.dateFormat = format
+        return formatter
+    }
+
+    static func day(_ date: Date) async throws -> DayFeed {
+        guard let interval = JapanTime.calendar.dateInterval(of: .day, for: date) else {
+            throw ServerTasks.Failure.invalidResponse
+        }
+        return try await ServerTasks.send(
+            path: "/api/local-calendar/events",
+            query: [URLQueryItem(name: "start", value: dayString(interval.start)),
+                    URLQueryItem(name: "end", value: dayString(interval.end))]
+        )
+    }
+
+    static func detail(_ id: Int) async throws -> Detail {
+        let result: Detail = try await ServerTasks.send(path: "/api/tasks/\(id)")
+        guard result.id == id else { throw ServerTasks.Failure.invalidResponse }
+        return result
+    }
+
+    static func schedule(_ id: Int, update: ScheduleUpdate) async throws {
+        let receipt: MutationReceipt = try await ServerTasks.send(
+            path: "/api/tasks/\(id)/schedule", method: "PATCH", body: JSONEncoder().encode(update)
+        )
+        guard receipt.id == id else { throw ServerTasks.Failure.invalidResponse }
+    }
+
+    static func changeState(_ id: Int, update: WorkUpdate) async throws {
+        let receipt: MutationReceipt = try await ServerTasks.send(
+            path: "/api/tasks/\(id)/work", method: "PATCH", body: JSONEncoder().encode(update)
+        )
+        guard receipt.id == id else { throw ServerTasks.Failure.invalidResponse }
+    }
+
+    private struct MutationReceipt: Decodable { let id: Int }
+}

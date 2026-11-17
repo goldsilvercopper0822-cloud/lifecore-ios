@@ -2,6 +2,35 @@ import XCTest
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    func testTaskPlacementUsesJapaneseDatesAndChecksMinutePrecision() throws {
+        let first = try XCTUnwrap(JapanTime.day("2026-11-17"))
+        let start = first.addingTimeInterval(23.5 * 3600)
+        let end = first.addingTimeInterval(24.25 * 3600)
+        let update = try TaskPlanning.ScheduleUpdate(revision: 4, start: start, end: end)
+        XCTAssertEqual(update.day, "2026-11-17")
+        XCTAssertEqual(update.clock, "23:30")
+        XCTAssertEqual(update.endDay, "2026-11-18")
+        XCTAssertEqual(update.endClock, "00:15")
+        XCTAssertThrowsError(try TaskPlanning.ScheduleUpdate(revision: 4, start: start,
+                                                              end: start.addingTimeInterval(1)))
+    }
+
+    func testTimelineClipsMidnightAndSeparatesOverlappingEvents() throws {
+        let day = try XCTUnwrap(JapanTime.day("2026-11-17"))
+        let interval = try XCTUnwrap(JapanTime.calendar.dateInterval(of: .day, for: day))
+        func event(_ id: String, _ start: TimeInterval, _ end: TimeInterval) -> ScheduleItem {
+            ScheduleItem(id: id, title: id, start: day.addingTimeInterval(start * 60),
+                         end: day.addingTimeInterval(end * 60), allDay: false)
+        }
+        let events = DayTimelineLayout.events([event("first", -30, 90), event("overlap", 60, 120),
+                                               event("later", 150, 180), event("tomorrow", 1440, 1500)],
+                                              interval: interval)
+        XCTAssertEqual(events.map(\.id), ["first", "overlap", "later"])
+        XCTAssertEqual(events.map(\.column), [0, 1, 0])
+        XCTAssertEqual(events.map(\.columns), [2, 2, 1])
+        XCTAssertEqual(events.first?.start, 0)
+    }
+
     func testCalendarAndBoardUseTheirExistingScreens() {
         XCTAssertEqual(LIFECOREPanel.calendar.url.fragment, "calendar")
         XCTAssertEqual(LIFECOREPanel.board.url.fragment, "tasks")

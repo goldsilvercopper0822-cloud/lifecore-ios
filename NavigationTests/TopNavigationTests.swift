@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class TopNavigationTests: XCTestCase {
     @MainActor
@@ -29,14 +30,22 @@ final class TopNavigationTests: XCTestCase {
 
         calendar.tap()
         XCTAssertTrue(calendar.isSelected)
-        XCTAssertTrue(app.buttons["今日の予定"].waitForExistence(timeout: 5))
-        app.buttons["今日の予定"].tap()
-        XCTAssertTrue(app.navigationBars["今日の予定"].waitForExistence(timeout: 5))
+        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
+        let calendarAction = isPhone ? app.buttons["day-calendar-tasks"] : app.buttons["今日の予定"]
+        XCTAssertTrue(calendarAction.waitForExistence(timeout: 5))
+        calendarAction.tap()
+        XCTAssertTrue(app.navigationBars[isPhone ? "やること" : "今日の予定"].waitForExistence(timeout: 5))
         app.buttons["閉じる"].tap()
         XCTAssertTrue(tasks.isHittable)
 
         board.tap()
         XCTAssertTrue(board.isSelected)
+        if isPhone {
+            XCTAssertTrue(app.navigationBars["ボード"].waitForExistence(timeout: 5))
+            let waiting = app.staticTexts["返答待ち"]
+            XCTAssertTrue(waiting.exists)
+            waiting.tap()
+        }
         XCTAssertTrue(tasks.isHittable)
 
         tasks.tap()
@@ -52,6 +61,6 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(states.buttons["未完了"].isSelected)
 
         calendar.tap()
-        XCTAssertTrue(app.buttons["今日の予定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(calendarAction.waitForExistence(timeout: 5))
     }
 }

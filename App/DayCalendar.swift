@@ -1,0 +1,308 @@
+import SwiftUI
+
+struct DayCalendar: View {
+    @ObservedObject var model: AppModel
+    let active: Bool
+
+    @State private var day = JapanTime.calendar.startOfDay(for: .now)
+    @State private var googleEvents: [ScheduleItem] = []
+    @State private var localFeed: TaskPlanning.DayFeed?
+    @State private var googleError: String?
+    @State private var localError: String?
+    @State private var loading = false
+    @State private var requestID: UUID?
+    @State private var showTasks = false
+    @State private var showConnection = false
+    @State private var displayedEvent: ScheduleItem?
+
+    private var events: [ScheduleItem] {
+        ScheduleItem.today(googleEvents + (localFeed?.items.compactMap(\.item) ?? []), on: day)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Toolbar(day: $day)
+            Divider()
+            if googleError != nil || localError != nil {
+                VStack(alignment: .leading, spacing: 5) {
+                    if let googleError { Text(googleError) }
+                    if let localError { Text(localError) }
+                    HStack {
+                        Button("再読み込み") { Task { await load(day, reset: false) } }
+                        Button("接続設定") { showConnection = true }
+                    }
+                }
+                .font(.footnote)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(.thinMaterial)
+            }
+            if loading { ProgressView().frame(maxWidth: .infinity).padding(4) }
+            DayTimeline(day: day, items: events) { displayedEvent = $0 }
+                .id(day)
+        }
+        .safeAreaInset(edge: .bottom) {
+            HStack {
+                Spacer()
+                Button("やること", systemImage: "checklist") { showTasks = true }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("day-calendar-tasks")
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+        .background(Color(uiColor: .systemBackground))
+        .accessibilityIdentifier("native-day-calendar")
+        .task(id: active ? day : nil) {
+            if active { await load(day, reset: true) }
+        }
+        .sheet(isPresented: $showTasks) {
+            CalendarTaskSheet(day: day, tasks: localFeed?.unscheduled ?? [],
+                              total: localFeed?.unscheduledCount ?? 0, loading: loading, error: localError) { savedDate in
+                let savedDay = JapanTime.calendar.startOfDay(for: savedDate)
+                if day == savedDay { Task { await load(savedDay, reset: false) } }
+                else { day = savedDay }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showConnection) {
+            NavigationStack {
+                TodayScreen(model: model)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("閉じる") { showConnection = false }
+                        }
+                    }
+            }
+            .onDisappear { Task { await load(day, reset: false) } }
+        }
+        .sheet(item: $displayedEvent) { event in
+            NavigationStack {
+                List {
+                    Text(event.title).font(.headline)
+                    LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : JapanTime.clock(event.start))
+                    if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
+                        LabeledContent("終了", value: JapanTime.clock(event.end))
+                    }
+                }
+                .navigationTitle("予定")
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる") { displayedEvent = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
+    }
+
+    private func load(_ date: Date, reset: Bool) async {
+        guard date == day else { return }
+        if reset {
+            googleEvents = []
+            localFeed = nil
+        }
+        googleError = nil
+        localError = nil
+        let request = UUID()
+        requestID = request
+        loading = true
+        defer { if requestID == request { loading = false } }
+        async let google = fetchGoogle(date)
+        async let local = fetchLocal(date)
+        let (googleResult, localResult) = await (google, local)
+        guard !Task.isCancelled, day == date, requestID == request else { return }
+        switch googleResult {
+        case .success(let items): googleEvents = items
+        case .failure(let error): googleError = error.localizedDescription
+        }
+        switch localResult {
+        case .success(let feed): localFeed = feed
+        case .failure(let error): localError = "LIFECOREの作業予定を取得できませんでした。\n" + error.localizedDescription
+        }
+    }
+
+    private func fetchGoogle(_ date: Date) async -> Result<[ScheduleItem], Error> {
+        do { return .success(try await CalendarConnection.fetch(token: CalendarToken.read(), now: date)) }
+        catch { return .failure(error) }
+    }
+
+    private func fetchLocal(_ date: Date) async -> Result<TaskPlanning.DayFeed, Error> {
+        do { return .success(try await TaskPlanning.day(date)) }
+        catch { return .failure(error) }
+    }
+
+    private struct Toolbar: View {
+        @Binding var day: Date
+
+        var body: some View {
+            let calendar = mondayCalendar
+            let weekdays = ["日", "月", "火", "水", "木", "金", "土"]
+            let week = calendar.dateInterval(of: .weekOfYear, for: day)?.start ?? day
+            VStack(spacing: 8) {
+                HStack {
+                    Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("前の日")
+                    Spacer()
+                    Text(JapanTime.date(day)).font(.headline)
+                    Spacer()
+                    Button { step(1) } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel("次の日")
+                    Button("今日") { day = calendar.startOfDay(for: .now) }
+                }
+                HStack(spacing: 3) {
+                    ForEach(0..<7) { index in
+                        if let date = calendar.date(byAdding: .day, value: index, to: week) {
+                            let selected = calendar.isDate(date, inSameDayAs: day)
+                            Button {
+                                day = calendar.startOfDay(for: date)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Text(weekdays[calendar.component(.weekday, from: date) - 1])
+                                        .font(.caption2)
+                                    Text(String(calendar.component(.day, from: date))).font(.subheadline.weight(.medium))
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
+                                .foregroundStyle(selected ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(JapanTime.date(date))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+        }
+
+        private var mondayCalendar: Calendar {
+            var calendar = JapanTime.calendar
+            calendar.firstWeekday = 2
+            return calendar
+        }
+
+        private func step(_ direction: Int) {
+            if let next = JapanTime.calendar.date(byAdding: .day, value: direction, to: day) { day = next }
+        }
+    }
+}
+
+private struct CalendarTaskSheet: View {
+    let day: Date
+    let tasks: [TaskPlanning.UnscheduledTask]
+    let total: Int
+    let loading: Bool
+    let error: String?
+    let didSave: (Date) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedTask: TaskPlanning.UnscheduledTask?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let error { Text(error).foregroundStyle(.secondary) }
+                else if loading && tasks.isEmpty { ProgressView("タスクを取得中") }
+                else if tasks.isEmpty { Text("予定に入れていないタスクはありません").foregroundStyle(.secondary) }
+                ForEach(tasks) { task in
+                    Button {
+                        selectedTask = task
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(task.summary).foregroundStyle(.primary)
+                            if let deadline = task.deadlineDate {
+                                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                if total > tasks.count {
+                    Text("未配置 \(total)件のうち、先頭\(tasks.count)件を表示しています。").font(.footnote)
+                }
+            }
+            .navigationTitle("やること")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $selectedTask) { task in
+                // Fetch the schedule revision before the user confirms a change.
+                SchedulePlacement(task: task, day: day) { start in
+                    didSave(start)
+                    dismiss()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+            }
+        }
+    }
+}
+
+private struct SchedulePlacement: View {
+    let task: TaskPlanning.UnscheduledTask
+    let didSave: (Date) -> Void
+
+    @State private var start: Date
+    @State private var end: Date
+    @State private var detail: TaskPlanning.Detail?
+    @State private var saving = false
+    @State private var error: String?
+
+    init(task: TaskPlanning.UnscheduledTask, day: Date, didSave: @escaping (Date) -> Void) {
+        self.task = task
+        self.didSave = didSave
+        let start = JapanTime.calendar.date(byAdding: .hour, value: 9, to: day) ?? day
+        _start = State(initialValue: start)
+        _end = State(initialValue: start.addingTimeInterval(30 * 60))
+    }
+
+    var body: some View {
+        Form {
+            Section { Text(task.summary) }
+            Section {
+                DatePicker("開始", selection: $start)
+                DatePicker("終了", selection: $end)
+            }
+            if let error { Text(error).foregroundStyle(.secondary) }
+            if saving { ProgressView("保存中") }
+            else if detail == nil, error == nil { ProgressView("タスクを取得中") }
+            Button("予定に入れる") { Task { await save() } }
+                .disabled(saving || detail?.canSchedule != true || end <= start)
+        }
+        .navigationTitle("作業予定")
+        .navigationBarTitleDisplayMode(.inline)
+        .environment(\.timeZone, JapanTime.zone)
+        .interactiveDismissDisabled(saving)
+        .onChange(of: start) { _, date in
+            if end <= date { end = date.addingTimeInterval(30 * 60) }
+        }
+        .task {
+            do {
+                let loaded = try await TaskPlanning.detail(task.id)
+                guard loaded.canSchedule else { throw TaskPlanning.PlanningFailure.taskUpdated }
+                if !Task.isCancelled { detail = loaded }
+            } catch {
+                if !Task.isCancelled { self.error = error.localizedDescription }
+            }
+        }
+    }
+
+    private func save() async {
+        guard !saving, let detail, detail.canSchedule else { return }
+        saving = true
+        error = nil
+        let date = start
+        defer { saving = false }
+        do {
+            let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: date, end: end)
+            try await TaskPlanning.schedule(task.id, update: update)
+            didSave(date)
+        } catch let failure as ServerTasks.Failure {
+            if case .conflict = failure { self.detail = nil }
+            error = failure.localizedDescription
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}

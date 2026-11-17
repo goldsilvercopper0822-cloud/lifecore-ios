@@ -10,17 +10,30 @@ struct ServerTask: Decodable, Identifiable, Hashable {
     let deadlineLabel: String?
     let isOverdue: Bool?
     let description: String?
+    let workRevision: Int?
 
     var important: Bool { priority == "高" }
     var completed: Bool { effectiveWorkState == "completed" }
 
-    var stateLabel: String {
-        switch effectiveWorkState {
-        case "completed": return "完了"
-        case "in_progress": return "作業中"
-        case "waiting": return "返答待ち"
-        case "on_hold": return "保留"
-        default: return "未着手"
+    var workState: ServerWorkState { effectiveWorkState.flatMap(ServerWorkState.init(rawValue:)) ?? .notStarted }
+    var stateLabel: String { workState.title }
+}
+
+enum ServerWorkState: String, CaseIterable, Identifiable {
+    case notStarted = "not_started"
+    case inProgress = "in_progress"
+    case waiting
+    case onHold = "on_hold"
+    case completed
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .notStarted: return "未着手"
+        case .inProgress: return "作業中"
+        case .waiting: return "返答待ち"
+        case .onHold: return "作業保留"
+        case .completed: return "完了"
         }
     }
 }
@@ -79,11 +92,12 @@ enum ServerTasks {
     }
 
     enum Failure: LocalizedError {
-        case duplicate, invalidResponse, http(Int)
+        case duplicate, invalidResponse, http(Int), conflict(String)
 
         var errorDescription: String? {
             switch self {
             case .duplicate: return "同じ名前のタスクがLIFECOREにあります。一覧で内容を確認してください。"
+            case .conflict(let detail): return detail
             case .invalidResponse: return "LIFECOREの応答を読み取れませんでした。"
             case .http(401): return "LIFECOREへの接続設定で既存のAPIトークンを確認してください。"
             case .http(403): return "接続権限を確認できません。TailscaleとLIFECOREの接続を確認してください。"
@@ -139,7 +153,7 @@ enum ServerTasks {
         return receipt.id
     }
 
-    private static func send<Result: Decodable>(path: String, method: String = "GET",
+    static func send<Result: Decodable>(path: String, method: String = "GET",
                                                 query: [URLQueryItem]? = nil, body: Data? = nil) async throws -> Result {
         var address = URLComponents(url: LIFECOREWebAddress.home, resolvingAgainstBaseURL: false)!
         address.path = path
@@ -159,11 +173,16 @@ enum ServerTasks {
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
+        if http.statusCode == 409, let response = try? JSONDecoder().decode(Conflict.self, from: data) {
+            throw Failure.conflict(response.detail)
+        }
         guard 200..<300 ~= http.statusCode else { throw Failure.http(http.statusCode) }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Result.self, from: data)
     }
+
+    private struct Conflict: Decodable { let detail: String }
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

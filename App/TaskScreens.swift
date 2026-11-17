@@ -40,15 +40,25 @@ struct TaskList: View {
                         Task { await server.refresh(scope) }
                     }
                 }
-                ForEach(serverTasks) { serverRow($0) }
+                if scope == .completed || UIDevice.current.userInterfaceIdiom != .phone {
+                    ForEach(serverTasks) { serverRow($0) }
+                }
                 if page.hasLoaded, page.message == nil, !page.loading, page.nextOffset == nil,
                    serverTasks.isEmpty, remaining.isEmpty {
                     Text(importantOnly ? "該当する重要タスクはありません" : scope.emptyMessage)
                         .foregroundStyle(.secondary)
                 }
-                if page.nextOffset != nil {
-                    Button("さらに表示") { Task { await server.loadMore(scope) } }.disabled(page.loading)
+            }
+            if scope == .open, UIDevice.current.userInterfaceIdiom == .phone {
+                let groups = Dictionary(grouping: serverTasks) { DeadlineGroup(task: $0, now: .now) }
+                ForEach(DeadlineGroup.allCases) { group in
+                    if let tasks = groups[group], !tasks.isEmpty {
+                        Section(group.rawValue) { ForEach(tasks) { serverRow($0) } }
+                    }
                 }
+            }
+            if page.nextOffset != nil {
+                Button("さらに表示") { Task { await server.loadMore(scope) } }.disabled(page.loading)
             }
             if scope == .open, !model.captures.isEmpty {
                 Section("共有から追加") {
@@ -110,6 +120,22 @@ struct TaskList: View {
                     Task { await server.upload(draft) }
                 }
             }
+        }
+    }
+
+    private enum DeadlineGroup: String, CaseIterable, Identifiable {
+        case overdue = "期限超過"
+        case today = "今日"
+        case upcoming = "今後"
+        case none = "期限なし"
+
+        var id: String { rawValue }
+
+        init(task: ServerTask, now: Date) {
+            if task.isOverdue == true { self = .overdue }
+            else if let raw = task.dueDay, let date = JapanTime.day(raw) {
+                self = JapanTime.calendar.isDate(date, inSameDayAs: now) ? .today : .upcoming
+            } else { self = .none }
         }
     }
 

@@ -67,23 +67,23 @@ enum CalendarConnection {
         }
     }
 
+    struct Boundary: Decodable {
+        let date: String?
+        let dateTime: String?
+
+        func parsed() -> Date? {
+            if let date { return JapanTime.day(date) }
+            guard let dateTime else { return nil }
+            let formatter = ISO8601DateFormatter()
+            if let value = formatter.date(from: dateTime) { return value }
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter.date(from: dateTime)
+        }
+    }
+
     static func decode(_ data: Data) throws -> [ScheduleItem] {
         struct Result: Decodable {
             struct Event: Decodable {
-                struct Boundary: Decodable {
-                    let date: String?
-                    let dateTime: String?
-
-                    func parsed() -> Date? {
-                        if let date { return JapanTime.day(date) }
-                        guard let dateTime else { return nil }
-                        let formatter = ISO8601DateFormatter()
-                        if let value = formatter.date(from: dateTime) { return value }
-                        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-                        return formatter.date(from: dateTime)
-                    }
-                }
-
                 let id: String
                 let summary: String?
                 let start: Boundary

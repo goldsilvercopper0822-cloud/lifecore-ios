@@ -150,19 +150,19 @@ struct LIFECOREApp: App {
         case .web:
             webScreen(.main)
         case .today:
-            VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button("今日の予定", systemImage: "list.bullet") { showSchedule = true }
-                        .labelStyle(.titleAndIcon)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(.bar)
-                taskPanel(.calendar)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                DayCalendar(model: model, active: service == .main && tab == .today)
+            } else {
+                tabletCalendar
             }
         case .board:
-            taskPanel(.board)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                NavigationStack {
+                    NativeTaskBoard(active: service == .main && tab == .board)
+                }
+            } else {
+                taskPanel(.board)
+            }
         case .tasks:
             NavigationStack(path: $taskPath) {
                 TaskList(model: model)
@@ -170,6 +170,20 @@ struct LIFECOREApp: App {
                         TaskDetail(model: model, id: id)
                     }
             }
+        }
+    }
+
+    private var tabletCalendar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button("今日の予定", systemImage: "list.bullet") { showSchedule = true }
+                    .labelStyle(.titleAndIcon)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .background(.bar)
+            taskPanel(.calendar)
         }
     }
 
