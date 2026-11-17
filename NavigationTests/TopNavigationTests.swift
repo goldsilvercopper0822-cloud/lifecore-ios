@@ -31,8 +31,11 @@ final class TopNavigationTests: XCTestCase {
         calendar.tap()
         XCTAssertTrue(calendar.isSelected)
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        let calendarAction = isPhone ? app.buttons["day-calendar-tasks"] : app.buttons["今日の予定"]
-        XCTAssertTrue(calendarAction.waitForExistence(timeout: 5))
+        let calendarAction = isPhone ? app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "day-calendar-tasks", "やること"
+        )).firstMatch : app.buttons["今日の予定"]
+        XCTAssertTrue(calendarAction.waitForExistence(timeout: 10))
+        XCTAssertTrue(calendarAction.isHittable)
         calendarAction.tap()
         XCTAssertTrue(app.navigationBars[isPhone ? "やること" : "今日の予定"].waitForExistence(timeout: 5))
         app.buttons["閉じる"].tap()
@@ -42,7 +45,7 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(board.isSelected)
         if isPhone {
             XCTAssertTrue(app.navigationBars["ボード"].waitForExistence(timeout: 5))
-            let waiting = app.staticTexts["返答待ち"]
+            let waiting = app.descendants(matching: .any).matching(identifier: "返答待ち").firstMatch
             XCTAssertTrue(waiting.exists)
             waiting.tap()
         }

@@ -40,12 +40,13 @@ struct DayCalendar: View {
             if loading { ProgressView().frame(maxWidth: .infinity).padding(4) }
             DayTimeline(day: day, items: events) { displayedEvent = $0 }
                 .id(day)
-        }
-        .safeAreaInset(edge: .bottom) {
+                .frame(maxHeight: .infinity)
+            Divider()
             HStack {
                 Spacer()
                 Button("やること", systemImage: "checklist") { showTasks = true }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityLabel("やること")
                     .accessibilityIdentifier("day-calendar-tasks")
             }
             .padding(.horizontal, 16)
@@ -53,7 +54,6 @@ struct DayCalendar: View {
             .background(.bar)
         }
         .background(Color(uiColor: .systemBackground))
-        .accessibilityIdentifier("native-day-calendar")
         .task(id: active ? day : nil) {
             if active { await load(day, reset: true) }
         }
