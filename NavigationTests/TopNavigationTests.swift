@@ -34,6 +34,14 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["タスク"].waitForExistence(timeout: 5))
         XCTAssertTrue(calendar.isHittable)
 
+        let states = app.segmentedControls.containing(.button, identifier: "未完了").firstMatch
+        XCTAssertTrue(states.buttons["未完了"].waitForExistence(timeout: 5))
+        XCTAssertTrue(states.buttons["未完了"].isSelected)
+        states.buttons["完了"].tap()
+        XCTAssertTrue(states.buttons["完了"].isSelected)
+        states.buttons["未完了"].tap()
+        XCTAssertTrue(states.buttons["未完了"].isSelected)
+
         calendar.tap()
         XCTAssertTrue(app.navigationBars["今日の予定"].waitForExistence(timeout: 5))
     }

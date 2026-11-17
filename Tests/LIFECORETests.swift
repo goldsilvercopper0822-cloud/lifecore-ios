@@ -2,6 +2,21 @@ import XCTest
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    func testTaskStateFiltersAreSentBeforePagination() throws {
+        let states: [(TaskListScope?, String)] = [(.open, "not_completed"), (.completed, "completed"), (nil, "")]
+        for (scope, expectedState) in states {
+            let query = try ServerTasks.pageQuery(offset: 50, search: "", details: false, state: scope)
+            let window = try XCTUnwrap(query.first { $0.name == "window" }?.value)
+            let data = try XCTUnwrap(window.data(using: .utf8))
+            let filter = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(filter["state"] as? String, expectedState)
+            XCTAssertEqual(filter["offset"] as? Int, 50)
+        }
+        XCTAssertTrue(TaskListScope.open.includes(completed: false))
+        XCTAssertFalse(TaskListScope.open.includes(completed: true))
+        XCTAssertTrue(TaskListScope.completed.includes(completed: true))
+    }
+
     func testServiceEntryURLsFollowTheirExistingOrigins() throws {
         for service in LIFECOREService.allCases {
             XCTAssertEqual(LIFECOREService.matching(service.home), service)

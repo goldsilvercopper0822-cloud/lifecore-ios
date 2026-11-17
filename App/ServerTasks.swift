@@ -24,6 +24,18 @@ struct ServerTask: Decodable, Identifiable, Hashable {
     }
 }
 
+enum TaskListScope: String, CaseIterable, Hashable {
+    case open = "not_completed"
+    case completed
+
+    var title: String { self == .open ? "未完了" : "完了" }
+    var emptyMessage: String { self == .open ? "未完了のタスクはありません" : "完了済みのタスクはありません" }
+
+    func includes(completed: Bool) -> Bool {
+        completed == (self == .completed)
+    }
+}
+
 enum ServerTasks {
     struct Page: Decodable {
         let tasks: [ServerTask]
@@ -79,7 +91,13 @@ enum ServerTasks {
         }
     }
 
-    static func page(offset: Int = 0, search: String = "", details: Bool = false) async throws -> Page {
+    static func page(offset: Int = 0, search: String = "", details: Bool = false,
+                     state: TaskListScope? = nil) async throws -> Page {
+        try await send(path: "/api/task-views", query: pageQuery(offset: offset, search: search,
+                                                                        details: details, state: state))
+    }
+
+    static func pageQuery(offset: Int, search: String, details: Bool, state: TaskListScope?) throws -> [URLQueryItem] {
         struct Window: Encodable {
             let view = "list"
             let action = "page"
@@ -89,14 +107,14 @@ enum ServerTasks {
             let offset: Int
             let search: String
             let descriptions: Bool
+            let state: String
         }
-        let filter = Window(offset: offset, search: search, descriptions: details)
-        let parameters = [
+        let filter = Window(offset: offset, search: search, descriptions: details, state: state?.rawValue ?? "")
+        return [
             URLQueryItem(name: "screen", value: "true"),
             URLQueryItem(name: "pending", value: "false"),
             URLQueryItem(name: "window", value: String(decoding: try JSONEncoder().encode(filter), as: UTF8.self))
         ]
-        return try await send(path: "/api/task-views", query: parameters)
     }
 
     static func checkDuplicate(_ title: String) async throws {

@@ -5,43 +5,50 @@ struct TaskList: View {
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: TaskItem?
     @State private var importantOnly = false
+    @State private var scope: TaskListScope = .open
 
     var body: some View {
-        let tasks = model.tasks.filter { !importantOnly || $0.important }
-        let active = tasks.filter { $0.phase != .completed }.sorted {
+        let page = server.page(for: scope)
+        let serverTasks = page.tasks.filter { !importantOnly || $0.important }
+        let remaining = model.tasks.filter {
+            scope.includes(completed: $0.phase == .completed)
+                && (!importantOnly || $0.important)
+                && server.links[$0.id] == nil
+        }.sorted {
             if $0.important != $1.important { return $0.important }
             return ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture)
         }
-        let completed = tasks.filter { $0.phase == .completed }
-        let serverTasks = server.tasks.filter { !importantOnly || $0.important }
         List {
             Section {
+                Picker("表示するタスク", selection: $scope) {
+                    ForEach(TaskListScope.allCases, id: \.self) { entry in
+                        Text(entry.title).tag(entry)
+                    }
+                }
+                .pickerStyle(.segmented)
                 Toggle("重要だけ表示", isOn: $importantOnly)
                 if server.uploading != nil { ProgressView("LIFECOREに保存中") }
                 if let status = server.transferMessage { Text(status).font(.footnote) }
-                if let message = server.message {
+            }
+            Section {
+                if page.loading && page.tasks.isEmpty { ProgressView("LIFECOREから取得中") }
+                if let message = page.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                     Button("LIFECOREを再読み込み", systemImage: "arrow.clockwise") {
-                        Task { await server.refresh() }
+                        Task { await server.refresh(scope) }
                     }
                 }
-            }
-            Section("進行中・未着手") {
-                if server.loading && server.tasks.isEmpty { ProgressView("LIFECOREから取得中") }
-                ForEach(serverTasks.filter { !$0.completed }) { serverRow($0) }
-                if serverTasks.allSatisfy(\.completed), !server.loading, server.message == nil {
-                    Text("表示するタスクはありません").foregroundStyle(.secondary)
+                ForEach(serverTasks) { serverRow($0) }
+                if page.hasLoaded, page.message == nil, !page.loading, page.nextOffset == nil,
+                   serverTasks.isEmpty, remaining.isEmpty {
+                    Text(importantOnly ? "該当する重要タスクはありません" : scope.emptyMessage)
+                        .foregroundStyle(.secondary)
+                }
+                if page.nextOffset != nil {
+                    Button("さらに表示") { Task { await server.loadMore(scope) } }.disabled(page.loading)
                 }
             }
-            if serverTasks.contains(where: \.completed) {
-                Section("完了") {
-                    ForEach(serverTasks.filter(\.completed)) { serverRow($0) }
-                }
-            }
-            if server.nextOffset != nil {
-                Button("さらに表示") { Task { await server.loadMore() } }.disabled(server.loading)
-            }
-            if !model.captures.isEmpty {
+            if scope == .open, !model.captures.isEmpty {
                 Section("共有から追加") {
                     ForEach(model.captures) { capture in
                         Button {
@@ -57,7 +64,6 @@ struct TaskList: View {
                     }
                 }
             }
-            let remaining = (active + completed).filter { server.links[$0.id] == nil }
             if !remaining.isEmpty {
                 Section {
                     ForEach(remaining) { task in
@@ -76,15 +82,17 @@ struct TaskList: View {
                     Text("タスクを左にスワイプすると、LIFECOREに保存できます。共有画像は端末に残ります。")
                 }
             }
-            Section {
-                Button("通知を許可", systemImage: "bell") { Task { await model.authorize() } }
-            } footer: {
-                Text(model.notificationStatus)
+            if scope == .open {
+                Section {
+                    Button("通知を許可", systemImage: "bell") { Task { await model.authorize() } }
+                } footer: {
+                    Text(model.notificationStatus)
+                }
             }
         }
         .navigationTitle("タスク")
-        .task { await server.refresh() }
-        .refreshable { await server.refresh() }
+        .task(id: scope) { await server.refresh(scope) }
+        .refreshable { await server.refresh(scope) }
         .navigationDestination(for: ServerTask.self) { task in
             serverDetail(task)
         }
@@ -96,6 +104,7 @@ struct TaskList: View {
         .sheet(item: $editing) { task in
             TaskEditor(initial: task, isNew: true) { draft in
                 if model.storeTask(draft) {
+                    scope = .open
                     Task { await server.upload(draft) }
                 }
             }
@@ -111,9 +120,9 @@ struct TaskList: View {
                         Label("重要", systemImage: "flag.fill").foregroundStyle(.orange)
                     }
                     if let deadline = task.deadlineLabel, !deadline.isEmpty {
-                        Text(deadline).foregroundStyle(task.isOverdue == true ? Color.red : Color.secondary)
+                        Text(deadline).foregroundStyle(task.isOverdue == true && !task.completed ? Color.red : Color.secondary)
                     }
-                    if task.effectiveWorkState != "not_started" { Text(task.stateLabel) }
+                    if !task.completed && task.effectiveWorkState != "not_started" { Text(task.stateLabel) }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -123,7 +132,8 @@ struct TaskList: View {
     }
 
     private func serverDetail(_ snapshot: ServerTask) -> some View {
-        let task = server.tasks.first { $0.id == snapshot.id } ?? snapshot
+        let snapshotScope: TaskListScope = snapshot.completed ? .completed : .open
+        let task = server.page(for: snapshotScope).tasks.first { $0.id == snapshot.id } ?? snapshot
         return List {
             Section {
                 Text(task.title).font(.title2.weight(.semibold))

@@ -2,12 +2,19 @@ import SwiftUI
 
 @MainActor
 final class ServerTaskListModel: ObservableObject {
-    @Published private(set) var tasks: [ServerTask] = []
-    @Published private(set) var loading = false
+    struct TaskPage {
+        var tasks: [ServerTask] = []
+        var message: String?
+        var nextOffset: Int?
+        var hasLoaded = false
+        fileprivate var requestID: UUID?
+
+        var loading: Bool { requestID != nil }
+    }
+
+    @Published private var pages: [TaskListScope: TaskPage] = [:]
     @Published private(set) var uploading: UUID?
-    @Published private(set) var message: String?
     @Published private(set) var transferMessage: String?
-    @Published private(set) var nextOffset: Int?
     @Published private(set) var links: [UUID: Int] = [:]
     private var drafts: [UUID: ServerTasks.Draft] = [:]
     private var canWriteTransfers = true
@@ -30,32 +37,46 @@ final class ServerTaskListModel: ObservableObject {
         }
     }
 
-    func refresh() async {
-        await load(offset: 0)
+    func page(for scope: TaskListScope) -> TaskPage {
+        pages[scope] ?? TaskPage()
     }
 
-    func loadMore() async {
-        guard let nextOffset else { return }
-        await load(offset: nextOffset)
+    func refresh(_ scope: TaskListScope) async {
+        await load(scope, offset: 0)
     }
 
-    private func load(offset: Int) async {
-        guard !loading else { return }
-        loading = true
-        defer { loading = false }
+    func loadMore(_ scope: TaskListScope) async {
+        let page = page(for: scope)
+        guard !page.loading, let nextOffset = page.nextOffset else { return }
+        await load(scope, offset: nextOffset)
+    }
+
+    private func load(_ scope: TaskListScope, offset: Int) async {
+        let requestID = UUID()
+        var current = page(for: scope)
+        current.requestID = requestID
+        pages[scope] = current
+        defer {
+            if pages[scope]?.requestID == requestID { pages[scope]?.requestID = nil }
+        }
         do {
-            let page = try await ServerTasks.page(offset: offset, details: true)
-            if let next = page.nextOffset, next <= offset { throw ServerTasks.Failure.invalidResponse }
-            var existing = offset == 0 ? [] : tasks
+            let result = try await ServerTasks.page(offset: offset, details: true, state: scope)
+            try Task.checkCancellation()
+            guard pages[scope]?.requestID == requestID else { return }
+            if let next = result.nextOffset, next <= offset { throw ServerTasks.Failure.invalidResponse }
+            var existing = offset == 0 ? [] : current.tasks
             var seen = Set(existing.map(\.id))
-            existing.append(contentsOf: page.tasks.filter { seen.insert($0.id).inserted })
-            tasks = existing
-            nextOffset = page.nextOffset
-            message = nil
-        } catch is CancellationError {
-            return
+            existing.append(contentsOf: result.tasks.filter {
+                scope.includes(completed: $0.completed) && seen.insert($0.id).inserted
+            })
+            current.tasks = existing
+            current.nextOffset = result.nextOffset
+            current.hasLoaded = true
+            current.message = nil
+            pages[scope] = current
         } catch {
-            message = error.localizedDescription
+            guard !Task.isCancelled, pages[scope]?.requestID == requestID else { return }
+            pages[scope]?.message = error.localizedDescription
         }
     }
 
@@ -82,7 +103,7 @@ final class ServerTaskListModel: ObservableObject {
             staged.removeValue(forKey: task.id)
             try persist(links: committed, drafts: staged)
             transferMessage = "LIFECOREに保存しました。"
-            await refresh()
+            await refresh(.open)
         } catch {
             transferMessage = error.localizedDescription
         }
