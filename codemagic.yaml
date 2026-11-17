@@ -42,13 +42,53 @@ workflows:
     environment:
       xcode: latest
       ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.yutakaueno.lifecore
+        provisioning_profiles:
+          - lifecore-widget-app-store
+          - lifecore-watch-app-store
+          - lifecore-watch-widget-app-store
+        certificates:
+          - lifecore-apple-distribution
     scripts:
       - name: Generate Xcode project
         script: |
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
+      - name: Fetch current profiles for iPhone and sharing
+        script: |
+          set -euo pipefail
+          profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profile_dir"
+          for profile in "LIFECORE iOS Push App Store" "LIFECORE Share App Store"; do
+            app-store-connect profiles list --type IOS_APP_STORE --state ACTIVE --name "$profile" \
+              --profiles-dir "$profile_dir" --save >/dev/null
+          done
+          python3 - "$profile_dir" <<'PY'
+          from pathlib import Path
+          import plistlib
+          import subprocess
+          import sys
+
+          expected = {
+              "LIFECORE iOS Push App Store": "com.yutakaueno.lifecore",
+              "LIFECORE Share App Store": "com.yutakaueno.lifecore.share",
+          }
+          found = set()
+          for file in Path(sys.argv[1]).glob("*.mobileprovision"):
+              data = plistlib.loads(subprocess.check_output(["security", "cms", "-D", "-i", str(file)]))
+              name = data["Name"]
+              if name not in expected:
+                  continue
+              entitlement = data["Entitlements"]
+              bundle_id = entitlement["application-identifier"].split(".", 1)[1]
+              app_groups = entitlement.get("com.apple.security.application-groups", [])
+              if (bundle_id != expected[name] or entitlement.get("get-task-allow", True)
+                  or "group.com.yutakaueno.lifecore" not in app_groups):
+                  raise SystemExit(f"Incorrect distribution profile: {name}")
+              found.add(name)
+              print(f"{name}: verified")
+          if found != expected.keys():
+              raise SystemExit(f"Missing signing profiles: {', '.join(sorted(expected.keys() - found))}")
+          PY
       - name: Apply iPhone and Watch distribution profiles
         script: |
           xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true}'
