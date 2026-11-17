@@ -8,9 +8,19 @@ final class TopNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        let picker = app.segmentedControls.firstMatch
+        let services = app.segmentedControls.containing(.button, identifier: "Business").firstMatch
+        let picker = app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch
         let calendar = picker.buttons["カレンダー"]
         let tasks = picker.buttons["タスク"]
+        XCTAssertTrue(services.buttons["Business"].waitForExistence(timeout: 10))
+        for name in ["Business", "Study", "Helth"] {
+            let button = services.buttons[name]
+            XCTAssertLessThan(button.frame.midY, app.frame.minY + app.frame.height / 4)
+            button.tap()
+            XCTAssertTrue(services.buttons[name].isSelected)
+            XCTAssertFalse(calendar.exists)
+        }
+        services.buttons["LIFECORE"].tap()
         XCTAssertTrue(calendar.waitForExistence(timeout: 10))
         XCTAssertTrue(tasks.exists)
         XCTAssertLessThan(calendar.frame.midY, app.frame.minY + app.frame.height / 4)

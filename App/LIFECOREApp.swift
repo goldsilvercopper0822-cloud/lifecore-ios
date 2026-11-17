@@ -20,6 +20,9 @@ struct LIFECOREApp: App {
         }
     }
 
+    @State private var service: LIFECOREService = .main
+    @State private var visitedServices: Set<LIFECOREService> = [.main]
+    @State private var destinations: [LIFECOREService: LIFECOREWebDestination] = [:]
     @State private var tab: Tab = .web
     @State private var visitedTabs: Set<Tab> = [.web]
     @State private var taskPath = NavigationPath()
@@ -31,31 +34,28 @@ struct LIFECOREApp: App {
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 0) {
-                Picker("画面を切り替える", selection: $tab) {
-                    ForEach(Tab.allCases, id: \.self) { section in
-                        Text(section.title).tag(section)
+                Picker("LIFECOREアプリを切り替える", selection: $service) {
+                    ForEach(LIFECOREService.allCases, id: \.self) { entry in
+                        Text(entry.rawValue).tag(entry)
                     }
                 }
-                .pickerStyle(.segmented)
-                .accessibilityIdentifier("lifecore-section-picker")
-                .frame(maxWidth: 460)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity)
-                .background(.bar)
-                .overlay(alignment: .bottom) { Divider() }
+                .accessibilityIdentifier("lifecore-service-picker")
+                .modifier(TopPickerStyle(maxWidth: 460))
 
                 ZStack {
-                    ForEach(Tab.allCases, id: \.self) { section in
-                        if section == tab || visitedTabs.contains(section) {
-                            content(for: section)
-                                .opacity(section == tab ? 1 : 0)
-                                .allowsHitTesting(section == tab)
-                                .accessibilityHidden(section != tab)
+                    ForEach(LIFECOREService.allCases, id: \.self) { entry in
+                        if entry == service || visitedServices.contains(entry) {
+                            serviceContent(entry)
+                                .opacity(entry == service ? 1 : 0)
+                                .allowsHitTesting(entry == service)
+                                .accessibilityHidden(entry != service)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .onChange(of: service) { _, current in
+                visitedServices.insert(current)
             }
             .onChange(of: tab) { _, current in
                 visitedTabs.insert(current)
@@ -90,10 +90,50 @@ struct LIFECOREApp: App {
     }
 
     @ViewBuilder
+    private func serviceContent(_ entry: LIFECOREService) -> some View {
+        if entry == .main {
+            VStack(spacing: 0) {
+                Picker("LIFECORE内の画面を切り替える", selection: $tab) {
+                    ForEach(Tab.allCases, id: \.self) { section in
+                        Text(section.title).tag(section)
+                    }
+                }
+                .accessibilityIdentifier("lifecore-section-picker")
+                .modifier(TopPickerStyle(maxWidth: 360))
+
+                ZStack {
+                    ForEach(Tab.allCases, id: \.self) { section in
+                        if section == tab || visitedTabs.contains(section) {
+                            content(for: section)
+                                .opacity(section == tab ? 1 : 0)
+                                .allowsHitTesting(section == tab)
+                                .accessibilityHidden(section != tab)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        } else {
+            webScreen(entry)
+        }
+    }
+
+    private func webScreen(_ entry: LIFECOREService) -> some View {
+        LIFECOREWebScreen(service: entry, destination: destinations[entry],
+                          openService: openService, openSection: openSection)
+    }
+
+    private func openService(_ entry: LIFECOREService, url: URL) {
+        destinations[entry] = LIFECOREWebDestination(url: url)
+        service = entry
+        if entry == .main { tab = .web }
+    }
+
+    @ViewBuilder
     private func content(for section: Tab) -> some View {
         switch section {
         case .web:
-            LIFECOREWebScreen(openSection: openSection)
+            webScreen(.main)
         case .today:
             NavigationStack {
                 TodayScreen(model: model)
@@ -119,6 +159,7 @@ struct LIFECOREApp: App {
     }
 
     private func open(_ route: AppRoute) {
+        service = .main
         switch route {
         case .today:
             tab = .today
@@ -130,3 +171,19 @@ struct LIFECOREApp: App {
     }
 }
 
+
+
+private struct TopPickerStyle: ViewModifier {
+    let maxWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .pickerStyle(.segmented)
+            .frame(maxWidth: maxWidth)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background(.bar)
+            .overlay(alignment: .bottom) { Divider() }
+    }
+}

@@ -8,8 +8,51 @@ enum LIFECOREWebAddress {
 
     static func contains(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == host && url.user == nil && url.password == nil
-            && [443, 8444].contains(url.port ?? 443)
     }
+}
+
+enum LIFECOREService: String, CaseIterable {
+    case main = "LIFECORE"
+    case business = "Business"
+    case study = "Study"
+    case helth = "Helth"
+
+    var home: URL {
+        let host = LIFECOREWebAddress.host
+        switch self {
+        case .main: return LIFECOREWebAddress.home
+        case .business: return URL(string: "https://\(host):8444/static/business/app.html?app=business#business")!
+        case .study: return URL(string: "https://\(host):8445/static/study/app.html")!
+        case .helth: return URL(string: "https://\(host)/helth/")!
+        }
+    }
+
+    static func matching(_ url: URL) -> Self? {
+        guard LIFECOREWebAddress.contains(url) else { return nil }
+        switch (url.port ?? 443, url.path) {
+        case (443, "/"), (443, "/static/lifecore-main30.html"): return .main
+        case (8444, "/static/business/app.html"): return .business
+        case (8445, "/static/study/app.html"): return .study
+        case (443, "/helth"), (443, "/helth/"), (9443, "/helth"), (9443, "/helth/"): return .helth
+        default: return nil
+        }
+    }
+
+    func allows(_ url: URL) -> Bool {
+        guard LIFECOREWebAddress.contains(url) else { return false }
+        let port = url.port ?? 443
+        switch self {
+        case .main: return [443, 8444].contains(port)
+        case .business: return port == 8444
+        case .study: return port == 8445
+        case .helth: return [443, 9443].contains(port) && (url.path == "/helth" || url.path.hasPrefix("/helth/"))
+        }
+    }
+}
+
+struct LIFECOREWebDestination: Identifiable {
+    let id = UUID()
+    let url: URL
 }
 
 enum LIFECORESection: String {
@@ -17,12 +60,16 @@ enum LIFECORESection: String {
 }
 
 struct LIFECOREWebScreen: View {
+    let service: LIFECOREService
+    let destination: LIFECOREWebDestination?
+    let openService: (LIFECOREService, URL) -> Void
     let openSection: (LIFECORESection) -> Void
     @State private var failure: String?
     @State private var attempt = 0
 
     var body: some View {
-        LIFECOREWebView(failure: $failure, openSection: openSection)
+        LIFECOREWebView(failure: $failure, service: service, destination: destination,
+                        openService: openService, openSection: openSection)
             .id(attempt)
             .overlay {
                 if let failure {
@@ -36,7 +83,7 @@ struct LIFECOREWebScreen: View {
                             attempt += 1
                         }
                         .buttonStyle(.borderedProminent)
-                        Link("Safariで開く", destination: LIFECOREWebAddress.home)
+                        Link("Safariで開く", destination: destination?.url ?? service.home)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.background)
@@ -47,16 +94,32 @@ struct LIFECOREWebScreen: View {
 
 private struct LIFECOREWebView: UIViewRepresentable {
     @Binding var failure: String?
+    let service: LIFECOREService
+    let destination: LIFECOREWebDestination?
+    let openService: (LIFECOREService, URL) -> Void
     let openSection: (LIFECORESection) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(failure: $failure, openSection: openSection)
+        Coordinator(failure: $failure, service: service, openService: openService, openSection: openSection)
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
-        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "openSection")
+        if service == .main {
+            installMainNavigation(in: configuration, coordinator: context.coordinator)
+        }
+        let browser = WKWebView(frame: .zero, configuration: configuration)
+        browser.allowsBackForwardNavigationGestures = true
+        browser.navigationDelegate = context.coordinator
+        browser.uiDelegate = context.coordinator
+        context.coordinator.destinationID = destination?.id
+        browser.load(URLRequest(url: destination?.url ?? service.home))
+        return browser
+    }
+
+    private func installMainNavigation(in configuration: WKWebViewConfiguration, coordinator: Coordinator) {
+        configuration.userContentController.add(coordinator, contentWorld: .defaultClient, name: "openSection")
         configuration.userContentController.addUserScript(WKUserScript(
             source: """
             (() => {
@@ -81,16 +144,15 @@ private struct LIFECOREWebView: UIViewRepresentable {
             """,
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
         ))
-        let browser = WKWebView(frame: .zero, configuration: configuration)
-        browser.allowsBackForwardNavigationGestures = true
-        browser.navigationDelegate = context.coordinator
-        browser.uiDelegate = context.coordinator
-        browser.load(URLRequest(url: LIFECOREWebAddress.home))
-        return browser
     }
 
     func updateUIView(_ browser: WKWebView, context: Context) {
+        context.coordinator.openService = openService
         context.coordinator.openSection = openSection
+        if let destination, context.coordinator.destinationID != destination.id {
+            context.coordinator.destinationID = destination.id
+            browser.load(URLRequest(url: destination.url))
+        }
     }
 
     static func dismantleUIView(_ browser: WKWebView, coordinator: Coordinator) {
@@ -100,10 +162,16 @@ private struct LIFECOREWebView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let failure: Binding<String?>
+        private let service: LIFECOREService
+        var destinationID: UUID?
+        var openService: (LIFECOREService, URL) -> Void
         var openSection: (LIFECORESection) -> Void
 
-        init(failure: Binding<String?>, openSection: @escaping (LIFECORESection) -> Void) {
+        init(failure: Binding<String?>, service: LIFECOREService, openService: @escaping (LIFECOREService, URL) -> Void,
+             openSection: @escaping (LIFECORESection) -> Void) {
             self.failure = failure
+            self.service = service
+            self.openService = openService
             self.openSection = openSection
         }
 
@@ -123,7 +191,11 @@ private struct LIFECOREWebView: UIViewRepresentable {
             guard let url = action.request.url else { decisionHandler(.cancel); return }
             if action.targetFrame?.isMainFrame == false {
                 decisionHandler(.allow)
-            } else if LIFECOREWebAddress.contains(url) {
+            } else if let target = LIFECOREService.matching(url), target != service,
+                      action.navigationType == .linkActivated || action.targetFrame == nil {
+                decisionHandler(.cancel)
+                openService(target, url)
+            } else if service.allows(url) {
                 if action.targetFrame == nil {
                     decisionHandler(.cancel)
                     browser.load(action.request)
@@ -179,7 +251,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
         }
 
         private func present(_ alert: UIAlertController, on browser: WKWebView, frame: WKFrameInfo) -> Bool {
-            guard let url = frame.request.url, LIFECOREWebAddress.contains(url),
+            guard let url = frame.request.url, service.allows(url),
                   let controller = browser.window?.rootViewController,
                   controller.presentedViewController == nil else { return false }
             controller.present(alert, animated: true)

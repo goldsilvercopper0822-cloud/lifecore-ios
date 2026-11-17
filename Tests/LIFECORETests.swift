@@ -2,6 +2,18 @@ import XCTest
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    func testServiceEntryURLsFollowTheirExistingOrigins() throws {
+        for service in LIFECOREService.allCases {
+            XCTAssertEqual(LIFECOREService.matching(service.home), service)
+            XCTAssertTrue(service.allows(service.home))
+        }
+        let untrusted = try XCTUnwrap(URL(string: "https://example.com/helth/"))
+        XCTAssertNil(LIFECOREService.matching(untrusted))
+        XCTAssertFalse(LIFECOREService.helth.allows(untrusted))
+        XCTAssertFalse(LIFECOREService.business.allows(LIFECOREService.study.home))
+        XCTAssertFalse(LIFECOREService.helth.allows(LIFECOREService.main.home))
+    }
+
     func testNotificationAndWidgetDeepLinks() throws {
         let id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))
         XCTAssertEqual(AppRoute(url: AppRoute.task(id).url), .task(id))
