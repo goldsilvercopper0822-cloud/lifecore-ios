@@ -6,6 +6,7 @@ import WidgetKit
 @MainActor
 struct LIFECOREWatchApp: App {
     @StateObject private var connection = WatchConnection()
+    @State private var confirming: WatchTask?
 
     var body: some Scene {
         let connection = connection
@@ -15,6 +16,14 @@ struct LIFECOREWatchApp: App {
                     scheduleView(on: context.date)
                 }
                 .navigationTitle("LIFECORE")
+                .confirmationDialog("完了条件を満たしましたか？", isPresented: Binding(
+                    get: { confirming != nil }, set: { if !$0 { confirming = nil } }
+                ), titleVisibility: .visible, presenting: confirming) { task in
+                    Button("確認して完了") { connection.perform(.complete, task: task) }
+                    Button("キャンセル", role: .cancel) {}
+                } message: { task in
+                    Text(task.criteria ?? "")
+                }
             }
         }
         .backgroundTask(.watchConnectivity) { _ in
@@ -56,10 +65,24 @@ struct LIFECOREWatchApp: App {
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                 }
+                                if !task.started {
+                                    Button("着手", systemImage: "play.fill") { connection.perform(.start, task: task) }
+                                        .buttonStyle(.borderless)
+                                        .disabled(connection.sending)
+                                }
+                                Button("完了", systemImage: "checkmark") {
+                                    if task.criteria != nil { confirming = task }
+                                    else { connection.perform(.complete, task: task) }
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(connection.sending)
                             }
                             .privacySensitive()
                         }
                     }
+                }
+                if let status = connection.status {
+                    Text(status).font(.caption2)
                 }
                 Text("同期 \(JapanTime.date(snapshot.syncedAt)) \(JapanTime.clock(snapshot.syncedAt))")
                     .font(.caption2)
@@ -74,12 +97,41 @@ struct LIFECOREWatchApp: App {
 @MainActor
 private final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var snapshot = WatchSnapshot.read()
+    @Published private(set) var sending = false
+    @Published private(set) var status: String?
 
     override init() {
         super.init()
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
+    }
+
+    func perform(_ command: TaskCommand, task: WatchTask) {
+        guard !sending else { return }
+        guard WCSession.isSupported(), WCSession.default.isReachable,
+              let data = try? JSONEncoder().encode(WatchTaskCommand(id: task.id, command: command, confirmedCriteria: task.criteria)) else {
+            status = "iPhoneと接続してからやり直してください。"
+            return
+        }
+        sending = true
+        status = nil
+        WCSession.default.sendMessageData(data, replyHandler: { [weak self] data in
+            Task { @MainActor in
+                guard let self else { return }
+                self.sending = false
+                if data.isEmpty {
+                    self.status = "タスクを更新できませんでした。"
+                } else {
+                    self.receive(data)
+                }
+            }
+        }, errorHandler: { [weak self] _ in
+            Task { @MainActor in
+                self?.sending = false
+                self?.status = "iPhoneとの接続を確認してください。"
+            }
+        })
     }
 
     func applyBackgroundContext() async {

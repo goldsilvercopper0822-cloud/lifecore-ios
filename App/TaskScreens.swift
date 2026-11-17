@@ -18,6 +18,22 @@ struct TaskList: View {
             } footer: {
                 Text("このiPhoneに保存したタスク")
             }
+            if !model.captures.isEmpty {
+                Section("共有から追加") {
+                    ForEach(model.captures) { capture in
+                        Button {
+                            var draft = TaskItem(title: capture.suggestedTitle)
+                            draft.attachmentID = capture.id
+                            editing = draft
+                        } label: {
+                            Label(capture.suggestedTitle, systemImage: capture.image == nil ? "link" : "photo")
+                        }
+                        .swipeActions {
+                            Button("破棄", role: .destructive) { model.discardCapture(capture.id) }
+                        }
+                    }
+                }
+            }
             Section("進行中・未着手") {
                 if active.isEmpty { Text("表示するタスクはありません").foregroundStyle(.secondary) }
                 ForEach(active) { row($0) }
@@ -67,6 +83,7 @@ struct TaskDetail: View {
     @ObservedObject var model: AppModel
     let id: UUID
     @State private var editing: TaskItem?
+    @State private var confirming = false
 
     var body: some View {
         Group {
@@ -82,12 +99,28 @@ struct TaskDetail: View {
                     if !task.criteria.isEmpty {
                         Section("完了条件") { Text(task.criteria).textSelection(.enabled) }
                     }
+                    if let id = task.attachmentID, let capture = SharedCapture.read(id) {
+                        Section("共有した内容") { CaptureContent(capture: capture) }
+                    }
+                    if let started = task.startedAt, let end = task.focusUntil, end > started {
+                        Section("作業タイマー") {
+                            Text(timerInterval: started...end, countsDown: true).monospacedDigit()
+                        }
+                    }
                     if task.phase != .completed {
                         Section {
                             if task.phase == .open {
-                                Button("今すぐ始める", systemImage: "play.fill") { update(task, to: .started) }
+                                Button("今すぐ始める", systemImage: "play.fill") {
+                                    model.applyTaskCommand(.start, id: task.id)
+                                }
                             }
-                            Button("完了にする", systemImage: "checkmark.circle") { update(task, to: .completed) }
+                            Button("完了にする", systemImage: "checkmark.circle") {
+                                if task.criteria.isEmpty {
+                                    model.applyTaskCommand(.complete, id: task.id)
+                                } else {
+                                    confirming = true
+                                }
+                            }
                         }
                     }
                     if task.important && task.phase != .completed {
@@ -97,6 +130,12 @@ struct TaskDetail: View {
                             }
                         }
                     }
+                }
+                .confirmationDialog("完了条件を満たしましたか？", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("確認して完了") { model.applyTaskCommand(.complete, id: task.id) }
+                    Button("キャンセル", role: .cancel) {}
+                } message: {
+                    Text(task.criteria)
                 }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) { Button("編集") { editing = task } }
@@ -110,12 +149,6 @@ struct TaskDetail: View {
         .sheet(item: $editing) { task in
             TaskEditor(initial: task, isNew: false, save: model.save)
         }
-    }
-
-    private func update(_ task: TaskItem, to phase: TaskItem.Phase) {
-        var updated = task
-        updated.phase = phase
-        model.save(updated)
     }
 
     private func timeRow(_ label: String, date: Date) -> some View {
@@ -141,6 +174,9 @@ private struct TaskEditor: View {
                 Section {
                     TextField("タスク名", text: $draft.title)
                     Toggle("重要", isOn: $draft.important)
+                }
+                if let id = draft.attachmentID, let capture = SharedCapture.read(id) {
+                    Section("共有した内容") { CaptureContent(capture: capture) }
                 }
                 Section("完了条件") {
                     TextField("例：資料を送付して送信済みを確認", text: $draft.criteria, axis: .vertical)
@@ -181,3 +217,20 @@ private struct TaskEditor: View {
     }
 }
 
+
+private struct CaptureContent: View {
+    let capture: SharedCapture
+
+    var body: some View {
+        if !capture.text.isEmpty {
+            Text(capture.text).textSelection(.enabled)
+        }
+        if let url = capture.link {
+            Link(url.absoluteString, destination: url).lineLimit(2)
+        }
+        if let data = capture.image, let image = UIImage(data: data) {
+            Image(uiImage: image).resizable().scaledToFit()
+                .accessibilityLabel("添付画像")
+        }
+    }
+}

@@ -20,6 +20,10 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var scheduled: Date?
     var important: Bool
     var phase: Phase
+    var startedAt: Date?
+    var focusUntil: Date?
+    var snoozedUntil: Date?
+    var attachmentID: UUID?
 
     init(id: UUID = UUID(), title: String = "", criteria: String = "",
          due: Date? = nil, scheduled: Date? = nil, important: Bool = false, phase: Phase = .open) {
@@ -35,10 +39,13 @@ struct TaskItem: Codable, Identifiable, Equatable {
     func reminders(after now: Date) -> [TaskReminder] {
         guard important, phase != .completed else { return [] }
         var values: [TaskReminder] = []
-        if phase == .open, let scheduled, scheduled > now {
+        if let snoozedUntil, snoozedUntil > now {
+            values.append(.init(task: id, kind: .snooze, date: snoozedUntil))
+        }
+        if phase == .open, let scheduled, scheduled > now, scheduled != snoozedUntil {
             values.append(.init(task: id, kind: .start, date: scheduled))
         }
-        if let due, due > now, due != scheduled || phase == .started {
+        if let due, due > now, due != snoozedUntil, due != scheduled || phase == .started {
             values.append(.init(task: id, kind: .due, date: due))
         }
         return values
@@ -47,12 +54,13 @@ struct TaskItem: Codable, Identifiable, Equatable {
 
 struct TaskReminder: Equatable {
     enum Kind: String {
-        case start, due, test
+        case start, due, snooze, test
 
         var title: String {
             switch self {
             case .start: return "重要タスクの作業開始時刻です"
             case .due: return "重要タスクの期限です"
+            case .snooze: return "重要タスクの再通知です"
             case .test: return "LIFECOREのテスト通知"
             }
         }

@@ -1,6 +1,7 @@
 LIFECORE.xcodeproj/
 App/Info.plist
 Widget/Info.plist
+Share/Info.plist
 Watch/Info.plist
 WatchWidget/Info.plist
 build/

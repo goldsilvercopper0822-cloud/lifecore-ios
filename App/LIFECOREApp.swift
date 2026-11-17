@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 struct LIFECOREApp: App {
     @UIApplicationDelegateAdaptor(NotificationRouter.self) private var delegate
-    @StateObject private var model = AppModel()
+    @StateObject private var model = AppModel.shared
     @ObservedObject private var inbox = NotificationRouter.sharedRoute
     @Environment(\.scenePhase) private var scenePhase
 
@@ -12,6 +12,10 @@ struct LIFECOREApp: App {
 
     @State private var tab: Tab = .web
     @State private var taskPath: [UUID] = []
+
+    init() {
+        LIFECOREShortcuts.updateAppShortcutParameters()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -46,8 +50,10 @@ struct LIFECOREApp: App {
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                model.refreshCaptures()
                 model.reconcileReminders()
                 model.syncWatch()
+                model.syncFocusActivity()
                 if model.connected { await model.refreshCalendar() }
             }
             .alert("LIFECORE", isPresented: Binding(

@@ -70,6 +70,7 @@ workflows:
           identifiers = (
               ("Info.plist", "com.yutakaueno.lifecore", [1]),
               ("PlugIns/LIFECOREWidget.appex/Info.plist", "com.yutakaueno.lifecore.widget", [1]),
+              ("PlugIns/LIFECOREShare.appex/Info.plist", "com.yutakaueno.lifecore.share", [1]),
               (f"{watch_bundle}/Info.plist", "com.yutakaueno.lifecore.watchkitapp", [4]),
               (f"{watch_bundle}/PlugIns/LIFECOREWatchWidget.appex/Info.plist",
                "com.yutakaueno.lifecore.watchkitapp.widget", [4]),

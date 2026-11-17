@@ -3,10 +3,26 @@ import UserNotifications
 
 final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor static let sharedRoute = RouteInbox()
+    static let importantCategory = "lifecore.important-task"
+    static let confirmedCategory = "lifecore.important-task.review"
+    private static let reviewCompletionAction = "lifecore.task.review-completion"
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let start = UNNotificationAction(identifier: TaskCommand.start.rawValue, title: "今すぐ始める",
+                                         options: [.foreground])
+        let snooze = UNNotificationAction(identifier: TaskCommand.snooze.rawValue, title: "10分後に再通知")
+        let complete = UNNotificationAction(identifier: TaskCommand.complete.rawValue, title: "完了にする")
+        let review = UNNotificationAction(identifier: Self.reviewCompletionAction, title: "完了を確認",
+                                          options: [.foreground])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.importantCategory, actions: [start, snooze, complete],
+                                   intentIdentifiers: []),
+            UNNotificationCategory(identifier: Self.confirmedCategory, actions: [start, snooze, review],
+                                   intentIdentifiers: [])
+        ])
         return true
     }
 
@@ -21,10 +37,26 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let value = response.notification.request.content.userInfo["taskID"] as? String,
+        guard let value = response.notification.request.content.userInfo["taskID"] as? String,
               let id = UUID(uuidString: value) else { return }
-        await MainActor.run { Self.sharedRoute.route = .task(id) }
+        let action = response.actionIdentifier
+        await MainActor.run {
+            switch action {
+            case TaskCommand.start.rawValue:
+                AppModel.shared.applyTaskCommand(.start, id: id)
+                Self.sharedRoute.route = .task(id)
+            case TaskCommand.snooze.rawValue:
+                AppModel.shared.applyTaskCommand(.snooze, id: id)
+            case TaskCommand.complete.rawValue:
+                if let task = AppModel.shared.tasks.first(where: { $0.id == id }), task.criteria.isEmpty {
+                    AppModel.shared.applyTaskCommand(.complete, id: id)
+                }
+            case Self.reviewCompletionAction, UNNotificationDefaultActionIdentifier:
+                Self.sharedRoute.route = .task(id)
+            default:
+                break
+            }
+        }
     }
 }
 
@@ -49,7 +81,7 @@ actor ImportantNotifications {
         guard revision == latestRevision else { return false }
         let allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
         let now = Date()
-        let titles = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0.title) })
+        let items = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
         let reminders = allowed ? tasks.flatMap { $0.reminders(after: now) }
             .sorted { $0.date < $1.date } : []
         // Keep one slot available for the explicitly requested test notification.
@@ -62,7 +94,7 @@ actor ImportantNotifications {
         center.removePendingNotificationRequests(withIdentifiers: obsolete)
         center.removeDeliveredNotifications(withIdentifiers: tasks.filter { $0.phase == .completed || !$0.important }
             .flatMap { task in
-                [TaskReminder.Kind.start, .due, .test].map {
+                [TaskReminder.Kind.start, .due, .snooze, .test].map {
                     TaskReminder(task: task.id, kind: $0, date: now).identifier
                 }
             })
@@ -72,7 +104,8 @@ actor ImportantNotifications {
         center.removePendingNotificationRequests(withIdentifiers: invalidTestIDs)
         for reminder in desired {
             guard revision == latestRevision else { return false }
-            try await schedule(reminder, title: titles[reminder.task] ?? "")
+            guard let task = items[reminder.task] else { continue }
+            try await schedule(reminder, task: task)
         }
         return reminders.count > desired.count
     }
@@ -83,14 +116,18 @@ actor ImportantNotifications {
             $0.hasPrefix(TaskReminder.prefix) && $0.hasSuffix(".test")
         }
         center.removePendingNotificationRequests(withIdentifiers: testIDs)
-        try await schedule(.init(task: task.id, kind: .test, date: .now.addingTimeInterval(10)), title: task.title)
+        try await schedule(.init(task: task.id, kind: .test, date: .now.addingTimeInterval(10)), task: task)
     }
 
-    private func schedule(_ reminder: TaskReminder, title: String) async throws {
+    private func schedule(_ reminder: TaskReminder, task: TaskItem) async throws {
         let content = UNMutableNotificationContent()
         content.title = reminder.kind.title
-        content.body = title
+        content.body = task.title
         content.sound = .default
+        if reminder.kind != .test {
+            content.categoryIdentifier = task.criteria.isEmpty
+                ? NotificationRouter.importantCategory : NotificationRouter.confirmedCategory
+        }
         content.userInfo = ["taskID": reminder.task.uuidString]
         let trigger = UNTimeIntervalNotificationTrigger(
             timeInterval: max(1, reminder.date.timeIntervalSinceNow), repeats: false

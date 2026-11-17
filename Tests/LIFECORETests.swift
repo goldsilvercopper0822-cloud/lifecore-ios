@@ -50,6 +50,19 @@ final class LIFECORETests: XCTestCase {
         XCTAssertEqual(decoded.widgetDates(from: expiry), [expiry])
     }
 
+    func testExistingTaskAndSnoozedReminder() throws {
+        let legacy = Data(#"{"id":"00000000-0000-4000-8000-000000000001","title":"資料の提出","criteria":"","important":true,"phase":"open"}"#.utf8)
+        var task = try JSONDecoder().decode(TaskItem.self, from: legacy)
+        XCTAssertNil(task.focusUntil)
+        XCTAssertNil(task.attachmentID)
+        let now = Date(timeIntervalSince1970: 1_795_000_000)
+        task.snoozedUntil = now.addingTimeInterval(600)
+        task.due = task.snoozedUntil
+        XCTAssertEqual(task.reminders(after: now).map(\.kind), [.snooze])
+        task.phase = .completed
+        XCTAssertTrue(task.reminders(after: now).isEmpty)
+    }
+
     func testCalendarCanConnectWithoutAToken() throws {
         let now = try XCTUnwrap(JapanTime.day("2026-11-16"))
         let request = try CalendarConnection.makeRequest(token: nil, now: now)

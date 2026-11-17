@@ -6,6 +6,7 @@ struct WatchTask: Codable, Equatable, Identifiable {
     let due: Date?
     let scheduled: Date?
     let started: Bool
+    var criteria: String? = nil
 
     var nextDate: Date? { started ? due : scheduled ?? due }
 }

@@ -27,6 +27,8 @@ targets:
         embed: true
       - target: LIFECOREWatch
         embed: true
+      - target: LIFECOREShare
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yutakaueno.lifecore
@@ -44,6 +46,7 @@ targets:
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
+        NSSupportsLiveActivities: true
   LIFECOREWidget:
     type: app-extension
     platform: iOS
@@ -57,6 +60,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.yutakaueno.lifecore.widget
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: Widget/LIFECOREWidget.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LIFECORE_WIDGET"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
     info:
@@ -65,6 +69,35 @@ targets:
         CFBundleDisplayName: LIFECORE
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  LIFECOREShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Share
+      - path: Shared/Models.swift
+      - path: Shared/SharedCapture.swift
+      - Widget/PrivacyInfo.xcprivacy
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yutakaueno.lifecore.share
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: App/LIFECORE.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: LIFECORE
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).TaskShareController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 1
   LIFECOREWatch:
     type: application
     platform: watchOS

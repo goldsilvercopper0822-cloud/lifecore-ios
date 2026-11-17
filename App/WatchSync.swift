@@ -1,9 +1,11 @@
 import Foundation
 import WatchConnectivity
+import WidgetKit
 
 @MainActor
 final class PhoneWatchSync: NSObject, WCSessionDelegate {
     private var current: WatchSnapshot?
+    var handleTaskCommand: ((WatchTaskCommand) -> Bool)?
 
     override init() {
         super.init()
@@ -22,12 +24,18 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
 
         let important = tasks.filter { $0.important && $0.phase != .completed }
             .map { WatchTask(id: $0.id, title: String($0.title.prefix(160)), due: $0.due,
-                             scheduled: $0.scheduled, started: $0.phase == .started) }
+                             scheduled: $0.scheduled, started: $0.phase == .started,
+                             criteria: $0.criteria.isEmpty ? nil : $0.criteria) }
             .sorted { ($0.nextDate ?? .distantFuture, $0.id.uuidString) <
                 ($1.nextDate ?? .distantFuture, $1.id.uuidString) }
 
-        current = WatchSnapshot(schedule: fetchedAt == nil ? [] : events, calendarFetchedAt: fetchedAt,
-                                tasks: Array(important.prefix(32)), syncedAt: now)
+        let snapshot = WatchSnapshot(schedule: fetchedAt == nil ? [] : events, calendarFetchedAt: fetchedAt,
+                                     tasks: Array(important.prefix(32)), syncedAt: now)
+        if current?.tasks != snapshot.tasks, let data = try? JSONEncoder().encode(snapshot),
+           WatchSnapshot.save(data) {
+            WidgetCenter.shared.reloadTimelines(ofKind: "LIFECORE.NextImportantTask")
+        }
+        current = snapshot
         sendLatest()
     }
 
@@ -51,6 +59,24 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
 
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in self.sendLatest() }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data,
+                             replyHandler: @escaping (Data) -> Void) {
+        guard let action = try? JSONDecoder().decode(WatchTaskCommand.self, from: messageData),
+              action.command == .start || action.command == .complete else {
+            replyHandler(Data())
+            return
+        }
+        Task { @MainActor in
+            let result: Data
+            if self.handleTaskCommand?(action) == true, let current = self.current {
+                result = (try? JSONEncoder().encode(current)) ?? Data()
+            } else {
+                result = Data()
+            }
+            replyHandler(result)
+        }
     }
 
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {}

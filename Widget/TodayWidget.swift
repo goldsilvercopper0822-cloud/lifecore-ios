@@ -65,6 +65,14 @@ struct TodayWidgetView: View {
 }
 
 @main
+struct Widgets: WidgetBundle {
+    var body: some Widget {
+        TodayWidget()
+        NextImportantTaskWidget()
+        TaskFocusWidget()
+    }
+}
+
 struct TodayWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSchedule.kind, provider: TodayProvider()) {

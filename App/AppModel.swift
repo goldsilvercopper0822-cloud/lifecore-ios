@@ -1,8 +1,10 @@
+import ActivityKit
 import SwiftUI
 import WidgetKit
 
 @MainActor
 final class AppModel: ObservableObject {
+    static let shared = AppModel()
     @Published private(set) var tasks: [TaskItem] = []
     @Published private(set) var schedule: [ScheduleItem] = WidgetSchedule.read()
     @Published private(set) var connecting = false
@@ -11,6 +13,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var calendarStatus = ""
     @Published private(set) var notificationStatus = ""
     @Published var alert: String?
+    @Published private(set) var captures: [SharedCapture] = []
     private static let calendarConnectedKey = "calendar-connected-v1"
     private let notifier = ImportantNotifications()
     private let watchSync = PhoneWatchSync()
@@ -28,7 +31,24 @@ final class AppModel: ObservableObject {
                 alert = "端末内のタスクを読み込めませんでした。"
             }
         }
+        watchSync.handleTaskCommand = { [weak self] action in
+            guard let self, let task = tasks.first(where: { $0.id == action.id }) else { return false }
+            if action.command == .complete, !task.criteria.isEmpty, action.confirmedCriteria != task.criteria {
+                return false
+            }
+            return applyTaskCommand(action.command, id: action.id)
+        }
+        refreshCaptures()
         syncWatch()
+    }
+
+    func refreshCaptures() {
+        captures = SharedCapture.pending(excluding: Set(tasks.compactMap(\.attachmentID)))
+    }
+
+    func discardCapture(_ id: UUID) {
+        SharedCapture.remove(id)
+        refreshCaptures()
     }
 
     func syncWatch() {
@@ -36,20 +56,76 @@ final class AppModel: ObservableObject {
     }
 
     func save(_ task: TaskItem) {
+        storeTask(task)
+    }
+
+    @discardableResult
+    func storeTask(_ task: TaskItem) -> Bool {
         var updated = tasks
         if let index = updated.firstIndex(where: { $0.id == task.id }) {
             updated[index] = task
         } else {
             updated.append(task)
         }
+        return replaceTasks(updated)
+    }
+
+    @discardableResult
+    func applyTaskCommand(_ command: TaskCommand, id: UUID, now: Date = .now) -> Bool {
+        guard let index = tasks.firstIndex(where: { $0.id == id }),
+              tasks[index].phase != .completed else { return false }
+        var updated = tasks
+        switch command {
+        case .start:
+            if updated[index].phase == .started { return true }
+            for item in updated.indices {
+                updated[item].focusUntil = nil
+            }
+            updated[index].phase = .started
+            updated[index].startedAt = now
+            updated[index].focusUntil = now.addingTimeInterval(25 * 60)
+            updated[index].snoozedUntil = nil
+        case .complete:
+            updated[index].phase = .completed
+            updated[index].focusUntil = nil
+            updated[index].snoozedUntil = nil
+        case .snooze:
+            guard updated[index].important else { return false }
+            updated[index].snoozedUntil = now.addingTimeInterval(10 * 60)
+        }
+        return replaceTasks(updated)
+    }
+
+    private func replaceTasks(_ updated: [TaskItem]) -> Bool {
         do {
             let data = try JSONEncoder().encode(updated)
             UserDefaults.standard.set(data, forKey: tasksKey)
             tasks = updated
+            refreshCaptures()
             syncWatch()
             reconcileReminders()
+            syncFocusActivity()
+            return true
         } catch {
             alert = "タスクを保存できませんでした。"
+            return false
+        }
+    }
+
+    func syncFocusActivity(now: Date = .now) {
+        let current = tasks.first { $0.phase == .started && ($0.focusUntil ?? .distantPast) > now }
+        for activity in Activity<FocusActivity>.activities where activity.attributes.taskID != current?.id {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+        guard let current, let start = current.startedAt, let end = current.focusUntil,
+              ActivityAuthorizationInfo().areActivitiesEnabled,
+              !Activity<FocusActivity>.activities.contains(where: { $0.attributes.taskID == current.id }) else { return }
+        let state = FocusActivity.ContentState(startedAt: start, endsAt: end)
+        do {
+            _ = try Activity.request(attributes: FocusActivity(taskID: current.id, title: current.title),
+                                     content: ActivityContent(state: state, staleDate: end), pushType: nil)
+        } catch {
+            // The countdown remains saved even if iOS cannot present a Live Activity in this context.
         }
     }
 
