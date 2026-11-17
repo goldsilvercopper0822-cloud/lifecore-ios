@@ -83,59 +83,73 @@ struct DayTimeline: View {
                 }
                 Divider()
             }
-            ScrollViewReader { scroll in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(0..<24) { hour in
-                            HStack(alignment: .top, spacing: 6) {
-                                Text(String(format: "%02d:00", hour))
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: gutter, alignment: .trailing)
-                                Divider()
-                            }
-                            .frame(height: hourHeight, alignment: .top)
-                            .id(hour)
+            GeometryReader { viewport in
+                ScrollViewReader { scroll in
+                    timeline(events: events, width: viewport.size.width)
+                        .onChange(of: firstHour, initial: true) { _, hour in
+                            scroll.scrollTo(hour, anchor: .top)
                         }
-                    }
-                    .overlay(alignment: .topLeading) {
-                        GeometryReader { geometry in
-                            let usableWidth = max(1, geometry.size.width - gutter - 12)
-                            ForEach(events) { event in
-                                let width = usableWidth / CGFloat(event.columns)
-                                let height = CGFloat(event.end - event.start) / 60 * hourHeight
-                                Button { openEvent(event.item) } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(event.item.title).font(.caption.weight(.semibold)).lineLimit(2)
-                                        if height >= 42 {
-                                            Text(event.item.timeLabel).font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                    .padding(.top, 3)
-                                    .clipped()
-                                    .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
-                                    .overlay(alignment: .leading) {
-                                        RoundedRectangle(cornerRadius: 2)
-                                            .fill(Color.accentColor).frame(width: 3)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("予定の詳細を表示")
-                                .frame(width: max(1, width - 3), height: max(1, height - 2))
-                                .offset(x: gutter + 8 + CGFloat(event.column) * width,
-                                        y: CGFloat(event.start) / 60 * hourHeight)
-                            }
-                        }
-                    }
-                    .padding(.top, 6)
-                    .padding(.trailing, 8)
-                }
-                .onChange(of: firstHour, initial: true) { _, hour in
-                    scroll.scrollTo(hour, anchor: .top)
                 }
             }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func timeline(events: [DayTimelineLayout.Event], width: CGFloat) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(0..<24) { hour in
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(String(format: "%02d:00", hour))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(width: gutter, alignment: .trailing)
+                            .accessibilityIdentifier("calendar-hour-\(hour)")
+                        Rectangle()
+                            .fill(Color(uiColor: .separator))
+                            .frame(height: 0.5)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .frame(width: width - 8, height: hourHeight, alignment: .topLeading)
+                    .id(hour)
+                }
+            }
+            .frame(width: width - 8, alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                let usableWidth = max(1, width - gutter - 20)
+                ZStack(alignment: .topLeading) {
+                    ForEach(events) { event in
+                        let width = usableWidth / CGFloat(event.columns)
+                        let height = CGFloat(event.end - event.start) / 60 * hourHeight
+                        Button { openEvent(event.item) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(event.item.title).font(.caption.weight(.semibold)).lineLimit(2)
+                                if height >= 42 {
+                                    Text(event.item.timeLabel).font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(.top, 3)
+                            .clipped()
+                            .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(alignment: .leading) {
+                                RoundedRectangle(cornerRadius: 2)
+                                    .fill(Color.accentColor).frame(width: 3)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("予定の詳細を表示")
+                        .accessibilityIdentifier("calendar-event-" + event.item.id)
+                        .frame(width: max(1, width - 3), height: max(1, height - 2))
+                        .offset(x: gutter + 8 + CGFloat(event.column) * width,
+                                y: CGFloat(event.start) / 60 * hourHeight)
+                    }
+                }
+                .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
+            }
+            .padding(.top, 6)
+            .padding(.trailing, 8)
         }
     }
 }

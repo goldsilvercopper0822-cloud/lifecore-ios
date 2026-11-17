@@ -99,6 +99,27 @@ struct DayCalendar: View {
 
     private func load(_ date: Date, reset: Bool) async {
         guard date == day else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
+            let start = JapanTime.calendar.startOfDay(for: date)
+            googleEvents = [
+                ScheduleItem(id: "layout-wide", title: "表示幅を確認する",
+                             start: start.addingTimeInterval(9 * 3600),
+                             end: start.addingTimeInterval(10 * 3600), allDay: false),
+                ScheduleItem(id: "layout-left", title: "重なる予定の一つ目",
+                             start: start.addingTimeInterval(10 * 3600),
+                             end: start.addingTimeInterval(11 * 3600), allDay: false),
+                ScheduleItem(id: "layout-right", title: "重なる予定の二つ目",
+                             start: start.addingTimeInterval(10 * 3600 + 900),
+                             end: start.addingTimeInterval(11 * 3600), allDay: false)
+            ]
+            localFeed = nil
+            googleError = nil
+            localError = nil
+            loading = false
+            return
+        }
+        #endif
         if reset {
             googleEvents = []
             localFeed = nil

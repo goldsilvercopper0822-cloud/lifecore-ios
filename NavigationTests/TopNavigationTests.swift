@@ -3,6 +3,48 @@ import UIKit
 
 final class TopNavigationTests: XCTestCase {
     @MainActor
+    func testCalendarUsesTheScreenWidthAndShowsEventTitles() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
+        app.launch()
+
+        let picker = app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch
+        XCTAssertTrue(picker.buttons["カレンダー"].waitForExistence(timeout: 10))
+        picker.buttons["カレンダー"].tap()
+        if UIDevice.current.userInterfaceIdiom != .phone { return }
+
+        let event = app.buttons["calendar-event-layout-wide"]
+        XCTAssertTrue(event.waitForExistence(timeout: 10))
+        XCTAssertTrue(event.isHittable)
+        XCTAssertLessThan(event.frame.minX, app.frame.width * 0.25)
+        XCTAssertGreaterThan(event.frame.width, app.frame.width * 0.65)
+        XCTAssertTrue(event.label.contains("表示幅を確認する"))
+
+        let hour = app.staticTexts["calendar-hour-9"]
+        XCTAssertTrue(hour.exists)
+        XCTAssertLessThan(hour.frame.maxX, app.frame.width * 0.25)
+
+        let left = app.buttons["calendar-event-layout-left"]
+        let right = app.buttons["calendar-event-layout-right"]
+        XCTAssertTrue(left.exists)
+        XCTAssertTrue(right.exists)
+        XCTAssertGreaterThan(left.frame.width, app.frame.width * 0.28)
+        XCTAssertGreaterThan(right.frame.width, app.frame.width * 0.28)
+        XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX + 1)
+        XCTAssertLessThanOrEqual(right.frame.maxX, app.frame.maxX)
+
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "iPhone calendar width and titles"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        event.tap()
+        XCTAssertTrue(app.navigationBars["予定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["表示幅を確認する"].exists)
+    }
+
+    @MainActor
     func testSwitchSectionsFromTheTop() {
         continueAfterFailure = false
 
