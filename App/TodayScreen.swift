@@ -62,10 +62,10 @@ private struct CalendarSettings: View {
         NavigationStack {
             Form {
                 Section {
-                    SecureField("LIFECORE APIトークン", text: $token)
+                    SecureField("LIFECORE APIトークン（任意）", text: $token)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Button(model.connected ? "トークンを更新" : "接続を確認") {
+                    Button("接続を確認") {
                         let value = token
                         Task {
                             if await model.refreshCalendar(newToken: value) {
@@ -74,9 +74,9 @@ private struct CalendarSettings: View {
                             }
                         }
                     }
-                    .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.connecting)
+                    .disabled(model.connecting)
                 } footer: {
-                    Text("iPhoneで既存のTailscale接続を有効にし、LIFECOREの認証に使っているトークンを入力してください。予定は読み取り専用です。")
+                    Text("iPhoneでTailscaleを有効にしてください。サーバー側でAPIトークンを設定している場合だけ入力します。")
                 }
                 if model.connecting { ProgressView("接続を確認中") }
                 if !model.calendarStatus.isEmpty { Text(model.calendarStatus) }

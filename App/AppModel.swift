@@ -6,10 +6,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var tasks: [TaskItem] = []
     @Published private(set) var schedule: [ScheduleItem] = WidgetSchedule.read()
     @Published private(set) var connecting = false
-    @Published private(set) var connected = CalendarToken.read() != nil
+    @Published private(set) var connected = UserDefaults.standard.bool(forKey: AppModel.calendarConnectedKey)
+        || CalendarToken.read() != nil
     @Published private(set) var calendarStatus = ""
     @Published private(set) var notificationStatus = ""
     @Published var alert: String?
+    private static let calendarConnectedKey = "calendar-connected-v1"
     private let notifier = ImportantNotifications()
     private let watchSync = PhoneWatchSync()
     private var calendarFetchedAt = UserDefaults.standard.object(forKey: WatchSnapshot.calendarTimestampKey) as? Date
@@ -102,10 +104,12 @@ final class AppModel: ObservableObject {
     @discardableResult
     func refreshCalendar(newToken: String? = nil) async -> Bool {
         guard !connecting else { return false }
-        let token = newToken?.trimmingCharacters(in: .whitespacesAndNewlines) ?? CalendarToken.read()
-        guard let token, !token.isEmpty else {
-            calendarStatus = "接続設定から既存のLIFECORE APIトークンを入力してください。"
-            return false
+        let token: String?
+        if let newToken {
+            let value = newToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            token = value.isEmpty ? nil : value
+        } else {
+            token = CalendarToken.read()
         }
         connecting = true
         defer { connecting = false }
@@ -113,7 +117,14 @@ final class AppModel: ObservableObject {
             let fetchedAt = Date()
             let events = try await CalendarConnection.fetch(token: token, now: fetchedAt)
             try Task.checkCancellation()
-            if newToken != nil { try CalendarToken.save(token) }
+            if newToken != nil {
+                if let token {
+                    try CalendarToken.save(token)
+                } else {
+                    try CalendarToken.delete()
+                }
+            }
+            UserDefaults.standard.set(true, forKey: Self.calendarConnectedKey)
             connected = true
             schedule = events
             let shared = WidgetSchedule.write(events)
@@ -143,6 +154,7 @@ final class AppModel: ObservableObject {
         guard !connecting else { return }
         do {
             try CalendarToken.delete()
+            UserDefaults.standard.removeObject(forKey: Self.calendarConnectedKey)
             connected = false
             schedule = []
             calendarFetchedAt = nil

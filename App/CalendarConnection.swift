@@ -6,11 +6,11 @@ enum CalendarConnection {
     static let site = URL(string: "https://\(host)/static/lifecore-main30.html?ui=20261030-shell96#calendar")!
 
     enum Failure: LocalizedError {
-        case invalidToken, unauthorized, forbidden, response(Int), invalidData, keychain(OSStatus)
+        case googleReconnect, unauthorized, forbidden, response(Int), invalidData, keychain(OSStatus)
 
         var errorDescription: String? {
             switch self {
-            case .invalidToken: return "既存のLIFECORE APIトークンを入力してください。"
+            case .googleReconnect: return "PCのLIFECOREカレンダーでGoogleアカウントを再接続してから、もう一度お試しください。"
             case .unauthorized: return "LIFECOREが認証を拒否しました。既存のAPIトークンを確認してください。"
             case .forbidden: return "この接続には予定を読み取る権限がありません。"
             case .response(let code): return "LIFECOREから予定を取得できませんでした（HTTP \(code)）。"
@@ -20,8 +20,7 @@ enum CalendarConnection {
         }
     }
 
-    static func fetch(token: String, now: Date = .now) async throws -> [ScheduleItem] {
-        guard !token.isEmpty else { throw Failure.invalidToken }
+    static func makeRequest(token: String?, now: Date) throws -> URLRequest {
         guard let day = JapanTime.calendar.dateInterval(of: .day, for: now) else { throw Failure.invalidData }
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = JapanTime.zone
@@ -35,8 +34,15 @@ enum CalendarConnection {
         }.joined(separator: "&")
         guard let address = url.url else { throw Failure.invalidData }
         var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+
+    static func fetch(token: String?, now: Date = .now) async throws -> [ScheduleItem] {
+        let request = try makeRequest(token: token, now: now)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForResource = 20
@@ -44,11 +50,20 @@ enum CalendarConnection {
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidData }
-        switch http.statusCode {
+        return try decodeResponse(data, status: http.statusCode)
+    }
+
+    static func decodeResponse(_ data: Data, status: Int) throws -> [ScheduleItem] {
+        switch status {
         case 200: return try decode(data)
-        case 401: throw Failure.unauthorized
-        case 403: throw Failure.forbidden
-        default: throw Failure.response(http.statusCode)
+        case 401, 403:
+            struct ErrorBody: Decodable { let detail: String }
+            if let detail = (try? JSONDecoder().decode(ErrorBody.self, from: data))?.detail,
+               detail.contains("Google"), detail.contains("再接続") {
+                throw Failure.googleReconnect
+            }
+            throw status == 401 ? Failure.unauthorized : Failure.forbidden
+        default: throw Failure.response(status)
         }
     }
 

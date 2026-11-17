@@ -50,6 +50,30 @@ final class LIFECORETests: XCTestCase {
         XCTAssertEqual(decoded.widgetDates(from: expiry), [expiry])
     }
 
+    func testCalendarCanConnectWithoutAToken() throws {
+        let now = try XCTUnwrap(JapanTime.day("2026-11-16"))
+        let request = try CalendarConnection.makeRequest(token: nil, now: now)
+        XCTAssertEqual(request.url?.path, "/api/calendar/events")
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        let authenticated = try CalendarConnection.makeRequest(token: "test-only", now: now)
+        XCTAssertEqual(authenticated.value(forHTTPHeaderField: "Authorization"), "Bearer test-only")
+    }
+
+    func testCalendarDistinguishesGoogleReconnectFromTokenErrors() throws {
+        let google = Data(#"{"detail":"Googleの認証またはアクセス権を確認して再接続してください"}"#.utf8)
+        XCTAssertThrowsError(try CalendarConnection.decodeResponse(google, status: 401)) { error in
+            guard let failure = error as? CalendarConnection.Failure, case .googleReconnect = failure else {
+                return XCTFail("Expected Google reconnection, got \(error)")
+            }
+        }
+        let denied = Data(#"{"detail":"認証が必要です"}"#.utf8)
+        XCTAssertThrowsError(try CalendarConnection.decodeResponse(denied, status: 401)) { error in
+            guard let failure = error as? CalendarConnection.Failure, case .unauthorized = failure else {
+                return XCTFail("Expected LIFECORE authorization, got \(error)")
+            }
+        }
+    }
+
     func testTodayPreservesAllDayAndOvernightEventsInJapanTime() throws {
         let value = """
         { "items": [
