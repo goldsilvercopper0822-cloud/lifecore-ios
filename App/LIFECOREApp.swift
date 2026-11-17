@@ -9,13 +9,14 @@ struct LIFECOREApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     private enum Tab: CaseIterable, Hashable {
-        case web, today, tasks
+        case web, today, tasks, board
 
         var title: String {
             switch self {
             case .web: return "今の行動"
             case .today: return "カレンダー"
-            case .tasks: return "タスク"
+            case .tasks: return "一覧"
+            case .board: return "ボード"
             }
         }
     }
@@ -26,6 +27,7 @@ struct LIFECOREApp: App {
     @State private var tab: Tab = .web
     @State private var visitedTabs: Set<Tab> = [.web]
     @State private var taskPath = NavigationPath()
+    @State private var showSchedule = false
 
     init() {
         LIFECOREShortcuts.updateAppShortcutParameters()
@@ -69,6 +71,16 @@ struct LIFECOREApp: App {
             }
             .onChange(of: tab) { _, current in
                 visitedTabs.insert(current)
+            }
+            .sheet(isPresented: $showSchedule) {
+                NavigationStack {
+                    TodayScreen(model: model)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("閉じる") { showSchedule = false }
+                            }
+                        }
+                }
             }
             .tint(.blue)
             .environment(\.locale, Locale(identifier: "ja_JP"))
@@ -135,9 +147,19 @@ struct LIFECOREApp: App {
         case .web:
             webScreen(.main)
         case .today:
-            NavigationStack {
-                TodayScreen(model: model)
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button("今日の予定", systemImage: "list.bullet") { showSchedule = true }
+                        .labelStyle(.titleAndIcon)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(.bar)
+                taskPanel(.calendar)
             }
+        case .board:
+            taskPanel(.board)
         case .tasks:
             NavigationStack(path: $taskPath) {
                 TaskList(model: model)
@@ -146,6 +168,11 @@ struct LIFECOREApp: App {
                     }
             }
         }
+    }
+
+    private func taskPanel(_ panel: LIFECOREPanel) -> some View {
+        LIFECOREWebScreen(service: .main, destination: nil, panel: panel,
+                          openService: openService, openSection: openSection)
     }
 
     private func openSection(_ section: LIFECORESection) {
@@ -163,6 +190,7 @@ struct LIFECOREApp: App {
         switch route {
         case .today:
             tab = .today
+            showSchedule = true
         case .task(let id):
             tab = .tasks
             taskPath = NavigationPath()

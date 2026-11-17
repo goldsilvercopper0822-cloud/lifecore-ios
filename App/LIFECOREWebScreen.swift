@@ -59,16 +59,24 @@ enum LIFECORESection: String {
     case tasks, calendar
 }
 
+enum LIFECOREPanel: String {
+    case calendar, board
+
+    var section: LIFECORESection { self == .calendar ? .calendar : .tasks }
+    var url: URL { self == .calendar ? CalendarConnection.site : LIFECOREWebAddress.tasks }
+}
+
 struct LIFECOREWebScreen: View {
     let service: LIFECOREService
     let destination: LIFECOREWebDestination?
+    var panel: LIFECOREPanel? = nil
     let openService: (LIFECOREService, URL) -> Void
     let openSection: (LIFECORESection) -> Void
     @State private var failure: String?
     @State private var attempt = 0
 
     var body: some View {
-        LIFECOREWebView(failure: $failure, service: service, destination: destination,
+        LIFECOREWebView(failure: $failure, service: service, destination: destination, panel: panel,
                         openService: openService, openSection: openSection)
             .id(attempt)
             .overlay {
@@ -83,7 +91,7 @@ struct LIFECOREWebScreen: View {
                             attempt += 1
                         }
                         .buttonStyle(.borderedProminent)
-                        Link("Safariで開く", destination: destination?.url ?? service.home)
+                        Link("Safariで開く", destination: destination?.url ?? panel?.url ?? service.home)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(.background)
@@ -96,6 +104,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
     @Binding var failure: String?
     let service: LIFECOREService
     let destination: LIFECOREWebDestination?
+    var panel: LIFECOREPanel? = nil
     let openService: (LIFECOREService, URL) -> Void
     let openSection: (LIFECORESection) -> Void
 
@@ -108,13 +117,15 @@ private struct LIFECOREWebView: UIViewRepresentable {
         configuration.websiteDataStore = .default()
         if service == .main {
             installMainNavigation(in: configuration, coordinator: context.coordinator)
+            if panel == .board { installBoardSelection(in: configuration) }
         }
         let browser = WKWebView(frame: .zero, configuration: configuration)
+        if let panel { browser.accessibilityIdentifier = "lifecore-panel-\(panel.rawValue)" }
         browser.allowsBackForwardNavigationGestures = true
         browser.navigationDelegate = context.coordinator
         browser.uiDelegate = context.coordinator
         context.coordinator.destinationID = destination?.id
-        browser.load(URLRequest(url: destination?.url ?? service.home))
+        browser.load(URLRequest(url: destination?.url ?? panel?.url ?? service.home))
         return browser
     }
 
@@ -125,7 +136,8 @@ private struct LIFECOREWebView: UIViewRepresentable {
             (() => {
                 const { hostname, pathname } = window.location;
                 if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html") return;
-                const section = value => value === "tasks" || value === "calendar";
+                const currentPanel = "\(panel?.section.rawValue ?? "")";
+                const section = value => value !== currentPanel && (value === "tasks" || value === "calendar");
                 const open = value => window.webkit.messageHandlers.openSection.postMessage(value);
                 document.addEventListener("click", event => {
                     if (!(event.target instanceof Element)) return;
@@ -143,6 +155,27 @@ private struct LIFECOREWebView: UIViewRepresentable {
             })();
             """,
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
+    }
+
+    private func installBoardSelection(in configuration: WKWebViewConfiguration) {
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+            (() => {
+                const { hostname, pathname, hash } = window.location;
+                if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html" || hash !== "#tasks") return;
+                const selectBoard = () => {
+                    const tab = document.getElementById("tv-tab-board");
+                    if (!tab || tab.disabled) return;
+                    observer.disconnect();
+                    if (tab.getAttribute("aria-selected") !== "true") tab.click();
+                };
+                const observer = new MutationObserver(selectBoard);
+                observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+                selectBoard();
+            })();
+            """,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
         ))
     }
 

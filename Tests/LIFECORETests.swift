@@ -2,6 +2,15 @@ import XCTest
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    func testCalendarAndBoardUseTheirExistingScreens() {
+        XCTAssertEqual(LIFECOREPanel.calendar.url.fragment, "calendar")
+        XCTAssertEqual(LIFECOREPanel.board.url.fragment, "tasks")
+        XCTAssertEqual(LIFECOREPanel.calendar.section, .calendar)
+        XCTAssertEqual(LIFECOREPanel.board.section, .tasks)
+        XCTAssertTrue(LIFECOREService.main.allows(LIFECOREPanel.calendar.url))
+        XCTAssertTrue(LIFECOREService.main.allows(LIFECOREPanel.board.url))
+    }
+
     func testTaskStateFiltersAreSentBeforePagination() throws {
         let states: [(TaskListScope?, String)] = [(.open, "not_completed"), (.completed, "completed"), (nil, "")]
         for (scope, expectedState) in states {

@@ -4,6 +4,7 @@ struct ServerTask: Decodable, Identifiable, Hashable {
     let id: Int
     let title: String
     let priority: String?
+    let owner: String?
     let effectiveWorkState: String?
     let dueDay: String?
     let deadlineLabel: String?

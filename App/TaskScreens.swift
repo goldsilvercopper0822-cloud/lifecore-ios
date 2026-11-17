@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct TaskList: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @ObservedObject var model: AppModel
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: TaskItem?
@@ -113,21 +115,53 @@ struct TaskList: View {
 
     private func serverRow(_ task: ServerTask) -> some View {
         NavigationLink(value: task) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(task.title)
-                HStack {
-                    if task.important {
-                        Label("重要", systemImage: "flag.fill").foregroundStyle(.orange)
+            if horizontalSizeClass == .regular && !dynamicType.isAccessibilitySize {
+                HStack(spacing: 16) {
+                    taskTitle(task)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let owner = task.owner, !owner.isEmpty {
+                        Text(owner)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 128, alignment: .leading)
                     }
-                    if let deadline = task.deadlineLabel, !deadline.isEmpty {
-                        Text(deadline).foregroundStyle(task.isOverdue == true && !task.completed ? Color.red : Color.secondary)
-                    }
-                    if !task.completed && task.effectiveWorkState != "not_started" { Text(task.stateLabel) }
+                    deadlineLabel(task)
+                        .frame(width: 170, alignment: .leading)
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .padding(.vertical, 3)
+            } else {
+                VStack(alignment: .leading, spacing: 5) {
+                    taskTitle(task)
+                    HStack(spacing: 8) {
+                        if let owner = task.owner, !owner.isEmpty { Text(owner).font(.caption).foregroundStyle(.secondary) }
+                        deadlineLabel(task)
+                    }
+                }
+                .padding(.vertical, 3)
             }
-            .padding(.vertical, 2)
+        }
+    }
+
+    private func taskTitle(_ task: ServerTask) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(task.title)
+            HStack {
+                if task.important {
+                    Label("重要", systemImage: "flag.fill").foregroundStyle(.orange)
+                }
+                if !task.completed && task.effectiveWorkState != "not_started" { Text(task.stateLabel) }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func deadlineLabel(_ task: ServerTask) -> some View {
+        if let deadline = task.deadlineLabel, !deadline.isEmpty {
+            Text(deadline)
+                .font(.caption)
+                .foregroundStyle(task.isOverdue == true && !task.completed ? Color.red : Color.secondary)
         }
     }
 
@@ -139,6 +173,7 @@ struct TaskList: View {
                 Text(task.title).font(.title2.weight(.semibold))
                 if task.important { Label("重要", systemImage: "flag.fill").foregroundStyle(.orange) }
                 LabeledContent("状態", value: task.stateLabel)
+                if let owner = task.owner, !owner.isEmpty { LabeledContent("担当", value: owner) }
                 if let day = task.dueDay { LabeledContent("期限", value: day) }
             }
             if let description = task.description, !description.isEmpty {

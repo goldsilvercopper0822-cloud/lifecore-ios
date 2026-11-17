@@ -11,7 +11,8 @@ final class TopNavigationTests: XCTestCase {
         let services = app.segmentedControls.containing(.button, identifier: "Business").firstMatch
         let picker = app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch
         let calendar = picker.buttons["カレンダー"]
-        let tasks = picker.buttons["タスク"]
+        let tasks = picker.buttons["一覧"]
+        let board = picker.buttons["ボード"]
         XCTAssertTrue(services.buttons["Business"].waitForExistence(timeout: 10))
         for name in ["Business", "Study", "Helth"] {
             let button = services.buttons[name]
@@ -27,7 +28,15 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertLessThan(tasks.frame.midY, app.frame.minY + app.frame.height / 4)
 
         calendar.tap()
+        XCTAssertTrue(calendar.isSelected)
+        XCTAssertTrue(app.buttons["今日の予定"].waitForExistence(timeout: 5))
+        app.buttons["今日の予定"].tap()
         XCTAssertTrue(app.navigationBars["今日の予定"].waitForExistence(timeout: 5))
+        app.buttons["閉じる"].tap()
+        XCTAssertTrue(tasks.isHittable)
+
+        board.tap()
+        XCTAssertTrue(board.isSelected)
         XCTAssertTrue(tasks.isHittable)
 
         tasks.tap()
@@ -43,6 +52,6 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(states.buttons["未完了"].isSelected)
 
         calendar.tap()
-        XCTAssertTrue(app.navigationBars["今日の予定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["今日の予定"].waitForExistence(timeout: 5))
     }
 }
