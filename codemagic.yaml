@@ -14,8 +14,14 @@ workflows:
         script: |
           set -o pipefail
           xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee compile.log
+      - name: Build Watch app and complication
+        script: |
+          set -o pipefail
+          xcodebuild -project LIFECORE.xcodeproj -scheme LIFECOREWatch \
+            -destination 'generic/platform=watchOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee watch-compile.log
       - name: Run logic checks on iPhone Simulator
         script: |
           set -o pipefail
@@ -43,14 +49,14 @@ workflows:
         script: |
           command -v xcodegen >/dev/null || brew install xcodegen
           xcodegen generate
-      - name: Apply profiles for app and widget
+      - name: Apply iPhone and Watch distribution profiles
         script: |
           xcode-project use-profiles --custom-export-options='{"testFlightInternalTestingOnly": true}'
-      - name: Set build number for both targets
+      - name: Set build number for all targets
         script: agvtool new-version -all "$BUILD_NUMBER"
       - name: Create signed iPhone package
         script: xcode-project build-ipa --project LIFECORE.xcodeproj --scheme LIFECORE
-      - name: Verify iPhone family in the signed package
+      - name: Verify iPhone and Watch bundles in the signed package
         script: |
           python3 - <<'PY'
           from pathlib import Path
@@ -60,13 +66,29 @@ workflows:
           packages = list(Path("build/ios/ipa").glob("*.ipa"))
           if len(packages) != 1:
               raise SystemExit(f"Expected one signed iPhone package, found {len(packages)}")
+          watch_bundle = "Watch/LIFECOREWatch.app"
+          identifiers = (
+              ("Info.plist", "com.yutakaueno.lifecore", [1]),
+              ("PlugIns/LIFECOREWidget.appex/Info.plist", "com.yutakaueno.lifecore.widget", [1]),
+              (f"{watch_bundle}/Info.plist", "com.yutakaueno.lifecore.watchkitapp", [4]),
+              (f"{watch_bundle}/PlugIns/LIFECOREWatchWidget.appex/Info.plist",
+               "com.yutakaueno.lifecore.watchkitapp.widget", [4]),
+          )
           with ZipFile(packages[0]) as package:
-              for relative in ("Info.plist", "PlugIns/LIFECOREWidget.appex/Info.plist"):
+              versions = set()
+              for relative, bundle_id, family in identifiers:
                   plist = plistlib.loads(package.read(f"Payload/LIFECORE.app/{relative}"))
-                  family = plist.get("UIDeviceFamily")
-                  if family != [1]:
-                      raise SystemExit(f"{relative}: expected iPhone-only device family [1], got {family!r}")
-                  print(f"{plist['CFBundleIdentifier']}: iPhone device family verified")
+                  if plist["CFBundleIdentifier"] != bundle_id or plist.get("UIDeviceFamily") != family:
+                      raise SystemExit(f"{relative}: unexpected bundle ID or device family")
+                  versions.add((plist["CFBundleShortVersionString"], plist["CFBundleVersion"]))
+                  if bundle_id.endswith(".watchkitapp") and (
+                      not plist.get("WKApplication") or
+                      plist.get("WKCompanionAppBundleIdentifier") != identifiers[0][1]
+                  ):
+                      raise SystemExit("Incorrect Watch companion app configuration")
+                  print(f"{bundle_id}: verified")
+              if len(versions) != 1:
+                  raise SystemExit("The app and embedded targets have different build versions")
           PY
     artifacts:
       - build/ios/ipa/*.ipa

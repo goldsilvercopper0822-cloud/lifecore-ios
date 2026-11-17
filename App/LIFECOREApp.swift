@@ -47,6 +47,7 @@ struct LIFECOREApp: App {
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 model.reconcileReminders()
+                model.syncWatch()
                 if model.connected { await model.refreshCalendar() }
             }
             .alert("LIFECORE", isPresented: Binding(

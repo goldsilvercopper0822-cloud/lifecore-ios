@@ -28,6 +28,28 @@ final class LIFECORETests: XCTestCase {
         XCTAssertTrue(task.reminders(after: now).isEmpty)
     }
 
+    func testWatchNextEventUpdatesAtStartMidnightAndExpiry() throws {
+        let firstDay = try XCTUnwrap(JapanTime.day("2026-11-16"))
+        let midnight = firstDay.addingTimeInterval(86400)
+        let expiry = midnight.addingTimeInterval(86400)
+        let morning = firstDay.addingTimeInterval(9 * 3600)
+        let tomorrow = midnight.addingTimeInterval(10 * 3600)
+        let events = [
+            ScheduleItem(id: "all-day", title: "終日", start: firstDay, end: midnight, allDay: true),
+            ScheduleItem(id: "today", title: "今日", start: morning, end: morning.addingTimeInterval(3600), allDay: false),
+            ScheduleItem(id: "tomorrow", title: "明日", start: tomorrow, end: tomorrow.addingTimeInterval(3600), allDay: false)
+        ]
+        let snapshot = WatchSnapshot(schedule: events, calendarFetchedAt: firstDay, tasks: [], syncedAt: firstDay)
+        let decoded = try JSONDecoder().decode(WatchSnapshot.self, from: JSONEncoder().encode(snapshot))
+        XCTAssertEqual(decoded.today(on: firstDay).map(\.id), ["all-day", "today"])
+        XCTAssertEqual(decoded.nextEvent(on: firstDay)?.id, "today")
+        XCTAssertNil(decoded.nextEvent(on: morning))
+        XCTAssertEqual(decoded.nextEvent(on: midnight)?.id, "tomorrow")
+        XCTAssertFalse(decoded.hasCalendar(on: expiry))
+        XCTAssertEqual(decoded.widgetDates(from: firstDay), [firstDay, morning, midnight, tomorrow, expiry])
+        XCTAssertEqual(decoded.widgetDates(from: expiry), [expiry])
+    }
+
     func testTodayPreservesAllDayAndOvernightEventsInJapanTime() throws {
         let value = """
         { "items": [

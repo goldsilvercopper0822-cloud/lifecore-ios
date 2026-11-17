@@ -16,6 +16,12 @@ SwiftUIとWidgetKitを使ったiPhone向けの初版です。対象はiOS 17以�
 - **重要タスク**。「タスク」の追加・編集から重要タグ、作業開始時刻、期限、完了条件を設定できます。タスクはiPhone内に保存し、既存Web版のタスクには同期しません。
 - **タスク通知**。通知を許可すると、重要タスクの未来の作業開始時刻と期限にiPhoneのローカル通知を予約します。通知を押すと該当タスクの詳細を開きます。詳細から「今すぐ始める」「完了にする」を選べます。テスト通知は約10秒後に届くので、初回の動作確認に使えます。
 
+## Apple Watch
+
+iPhoneで「予定ウィジェット」の予定を取得し、ペアリングしたApple WatchでLIFECOREを開くと、今日の予定と重要な端末タスクを確認できます。Watchに保存済みの内容は通信できない間も表示できます。文字盤の長方形枠またはスマートスタックには「LIFECOREの次の予定」を追加できます。更新はiPhoneからの同期とwatchOSの更新タイミングに従います。
+
+Watch版の配布には、Apple DeveloperとCodemagicに Watchアプリ `com.yutakaueno.lifecore.watchkitapp` とWatchウィジェット `com.yutakaueno.lifecore.watchkitapp.widget` の配布用プロファイルを追加します。両方に既存の `group.com.yutakaueno.lifecore` を設定してください。iPhoneのTestFlightで更新し、LIFECOREの詳細からWatchにもインストールします。iPhoneとWatchの実機をペアリングして、iPhoneで予定を更新したとき、端末タスクを完了したとき、日付が変わったときの表示を確認します。
+
 ## macOSでビルドする
 
 Xcode 26以降とXcodeGenを用意し、プロジェクトのルートで以下を実行します。
@@ -45,5 +51,5 @@ xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE -sdk iphonesimulator \
 3. 「今すぐ始める」「完了にする」の状態を確認し、完了済みタスクに以後の通知が届かないことを確かめる。
 4. Tailscaleを有効にして認証し、「今日の予定」の時刻・終日予定をWeb版と照合する。ホーム画面に小・中のウィジェットを追加し、予定表示、タップ、翌日への切り替わりを確かめる。
 
-Windowsで確認できたのはソース・設定の静的検査と、既存予定APIが認証を要求することです。Xcodeでのビルド、Apple署名、TestFlight配信、iPhoneでの実通知と認証済みの予定表示は実行待ちです。
+今回追加したWatch版は、Windowsでソースと設定を検査しました。Apple SDKでのビルド、Apple署名、TestFlight配信とペアリングした実機での確認が必要です。
 

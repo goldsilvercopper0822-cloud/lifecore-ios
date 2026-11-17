@@ -11,6 +11,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var notificationStatus = ""
     @Published var alert: String?
     private let notifier = ImportantNotifications()
+    private let watchSync = PhoneWatchSync()
+    private var calendarFetchedAt = UserDefaults.standard.object(forKey: WatchSnapshot.calendarTimestampKey) as? Date
     private let tasksKey = "tasks.v1"
     private var reminderRevision = 0
     private var scheduling = false
@@ -24,6 +26,11 @@ final class AppModel: ObservableObject {
                 alert = "端末内のタスクを読み込めませんでした。"
             }
         }
+        syncWatch()
+    }
+
+    func syncWatch() {
+        watchSync.publish(schedule: schedule, fetchedAt: connected ? calendarFetchedAt : nil, tasks: tasks)
     }
 
     func save(_ task: TaskItem) {
@@ -37,6 +44,7 @@ final class AppModel: ObservableObject {
             let data = try JSONEncoder().encode(updated)
             UserDefaults.standard.set(data, forKey: tasksKey)
             tasks = updated
+            syncWatch()
             reconcileReminders()
         } catch {
             alert = "タスクを保存できませんでした。"
@@ -102,13 +110,21 @@ final class AppModel: ObservableObject {
         connecting = true
         defer { connecting = false }
         do {
-            let events = try await CalendarConnection.fetch(token: token)
+            let fetchedAt = Date()
+            let events = try await CalendarConnection.fetch(token: token, now: fetchedAt)
             try Task.checkCancellation()
             if newToken != nil { try CalendarToken.save(token) }
             connected = true
             schedule = events
             let shared = WidgetSchedule.write(events)
-            if shared { WidgetCenter.shared.reloadTimelines(ofKind: WidgetSchedule.kind) }
+            calendarFetchedAt = fetchedAt
+            if shared {
+                UserDefaults.standard.set(fetchedAt, forKey: WatchSnapshot.calendarTimestampKey)
+                WidgetCenter.shared.reloadTimelines(ofKind: WidgetSchedule.kind)
+            } else {
+                UserDefaults.standard.removeObject(forKey: WatchSnapshot.calendarTimestampKey)
+            }
+            syncWatch()
             calendarStatus = shared
                 ? "取得時刻 \(JapanTime.clock(.now))（日本時間）"
                 : "アプリ内の予定を更新しました。ウィジェットへの共有を確認してください。"
@@ -129,7 +145,10 @@ final class AppModel: ObservableObject {
             try CalendarToken.delete()
             connected = false
             schedule = []
+            calendarFetchedAt = nil
+            UserDefaults.standard.removeObject(forKey: WatchSnapshot.calendarTimestampKey)
             WidgetSchedule.write([])
+            syncWatch()
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetSchedule.kind)
             calendarStatus = "接続を解除しました。"
         } catch {

@@ -1,0 +1,123 @@
+import SwiftUI
+import WatchConnectivity
+import WidgetKit
+
+@main
+@MainActor
+struct LIFECOREWatchApp: App {
+    @StateObject private var connection = WatchConnection()
+
+    var body: some Scene {
+        let connection = connection
+        WindowGroup {
+            NavigationStack {
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    scheduleView(on: context.date)
+                }
+                .navigationTitle("LIFECORE")
+            }
+        }
+        .backgroundTask(.watchConnectivity) { _ in
+            await connection.applyBackgroundContext()
+        }
+    }
+
+    private func scheduleView(on date: Date) -> some View {
+        List {
+            if let snapshot = connection.snapshot {
+                Section("今日の予定") {
+                    let events = snapshot.today(on: date)
+                    if !snapshot.hasCalendar(on: date) {
+                        Text("iPhoneで予定を更新してください。")
+                            .foregroundStyle(.secondary)
+                    } else if events.isEmpty {
+                        Text("今日の予定はありません。")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(events) { event in
+                            VStack(alignment: .leading) {
+                                Text(event.timeLabel).font(.caption.monospacedDigit())
+                                Text(event.title).privacySensitive()
+                            }
+                        }
+                    }
+                }
+                Section("重要な端末タスク") {
+                    if snapshot.tasks.isEmpty {
+                        Text("未完了の重要タスクはありません。")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(snapshot.tasks) { task in
+                            VStack(alignment: .leading) {
+                                Text(task.title)
+                                if let date = task.nextDate {
+                                    let isDue = task.started || task.scheduled == nil
+                                    Text("\(isDue ? "期限" : "開始") \(JapanTime.date(date)) \(JapanTime.clock(date))")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .privacySensitive()
+                        }
+                    }
+                }
+                Text("同期 \(JapanTime.date(snapshot.syncedAt)) \(JapanTime.clock(snapshot.syncedAt))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                Label("iPhoneでLIFECOREを開いて同期してください。", systemImage: "iphone")
+            }
+        }
+    }
+}
+
+@MainActor
+private final class WatchConnection: NSObject, ObservableObject, WCSessionDelegate {
+    @Published private(set) var snapshot = WatchSnapshot.read()
+
+    override init() {
+        super.init()
+        guard WCSession.isSupported() else { return }
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
+
+    func applyBackgroundContext() async {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        for _ in 0..<20 {
+            if session.activationState == .activated,
+               let data = session.receivedApplicationContext[WatchSnapshot.contextKey] as? Data {
+                receive(data)
+            }
+            if session.activationState == .activated && !session.hasContentPending { return }
+            do {
+                try await Task.sleep(for: .milliseconds(100))
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func receive(_ data: Data) {
+        guard let next = try? JSONDecoder().decode(WatchSnapshot.self, from: data),
+              next.syncedAt > (snapshot?.syncedAt ?? .distantPast) else { return }
+        let scheduleChanged = next.schedule != snapshot?.schedule ||
+            next.calendarFetchedAt != snapshot?.calendarFetchedAt
+        snapshot = next
+        if WatchSnapshot.save(data), scheduleChanged {
+            WidgetCenter.shared.reloadTimelines(ofKind: WatchSnapshot.widgetKind)
+        }
+    }
+
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState,
+                             error: Error?) {
+        guard activationState == .activated else { return }
+        self.session(session, didReceiveApplicationContext: session.receivedApplicationContext)
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        guard let data = applicationContext[WatchSnapshot.contextKey] as? Data else { return }
+        Task { @MainActor in self.receive(data) }
+    }
+}
