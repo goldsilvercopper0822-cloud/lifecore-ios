@@ -149,6 +149,7 @@ workflows:
     publishing:
       app_store_connect:
         auth: integration
-        submit_to_testflight: false
+        beta_groups:
+          - LIFECORE 実機テスト
         submit_to_app_store: false
 
