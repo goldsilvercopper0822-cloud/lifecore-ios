@@ -11,7 +11,7 @@ struct LIFECOREApp: App {
     private enum Tab: Hashable { case web, today, tasks }
 
     @State private var tab: Tab = .web
-    @State private var taskPath: [UUID] = []
+    @State private var taskPath = NavigationPath()
 
     init() {
         LIFECOREShortcuts.updateAppShortcutParameters()
@@ -20,7 +20,7 @@ struct LIFECOREApp: App {
     var body: some Scene {
         WindowGroup {
             TabView(selection: $tab) {
-                LIFECOREWebScreen()
+                LIFECOREWebScreen { tab = .tasks }
                     .tabItem { Label("LIFECORE", systemImage: "square.grid.2x2") }
                     .tag(Tab.web)
                 NavigationStack {
@@ -34,7 +34,7 @@ struct LIFECOREApp: App {
                             TaskDetail(model: model, id: id)
                         }
                 }
-                .tabItem { Label("端末タスク", systemImage: "checklist") }
+                .tabItem { Label("タスク", systemImage: "checklist") }
                 .tag(Tab.tasks)
             }
             .tint(.indigo)
@@ -72,7 +72,8 @@ struct LIFECOREApp: App {
             tab = .today
         case .task(let id):
             tab = .tasks
-            taskPath = [id]
+            taskPath = NavigationPath()
+            taskPath.append(id)
         }
     }
 }

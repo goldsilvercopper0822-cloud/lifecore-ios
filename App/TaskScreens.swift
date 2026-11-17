@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TaskList: View {
     @ObservedObject var model: AppModel
+    @StateObject private var server = ServerTaskListModel()
     @State private var editing: TaskItem?
     @State private var importantOnly = false
 
@@ -12,11 +13,33 @@ struct TaskList: View {
             return ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture)
         }
         let completed = tasks.filter { $0.phase == .completed }
+        let serverTasks = server.tasks.filter { !importantOnly || $0.important }
         List {
             Section {
                 Toggle("重要だけ表示", isOn: $importantOnly)
-            } footer: {
-                Text("この端末に保存したタスク")
+                if server.uploading != nil { ProgressView("LIFECOREに保存中") }
+                if let status = server.transferMessage { Text(status).font(.footnote) }
+                if let message = server.message {
+                    Text(message).font(.footnote).foregroundStyle(.secondary)
+                    Button("LIFECOREを再読み込み", systemImage: "arrow.clockwise") {
+                        Task { await server.refresh() }
+                    }
+                }
+            }
+            Section("進行中・未着手") {
+                if server.loading && server.tasks.isEmpty { ProgressView("LIFECOREから取得中") }
+                ForEach(serverTasks.filter { !$0.completed }) { serverRow($0) }
+                if serverTasks.allSatisfy(\.completed), !server.loading, server.message == nil {
+                    Text("表示するタスクはありません").foregroundStyle(.secondary)
+                }
+            }
+            if serverTasks.contains(where: \.completed) {
+                Section("完了") {
+                    ForEach(serverTasks.filter(\.completed)) { serverRow($0) }
+                }
+            }
+            if server.nextOffset != nil {
+                Button("さらに表示") { Task { await server.loadMore() } }.disabled(server.loading)
             }
             if !model.captures.isEmpty {
                 Section("共有から追加") {
@@ -34,13 +57,23 @@ struct TaskList: View {
                     }
                 }
             }
-            Section("進行中・未着手") {
-                if active.isEmpty { Text("表示するタスクはありません").foregroundStyle(.secondary) }
-                ForEach(active) { row($0) }
-            }
-            if !completed.isEmpty {
-                Section("完了") {
-                    ForEach(completed) { row($0) }
+            let remaining = (active + completed).filter { server.links[$0.id] == nil }
+            if !remaining.isEmpty {
+                Section {
+                    ForEach(remaining) { task in
+                        row(task)
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button("LIFECOREに保存", systemImage: "icloud.and.arrow.up") {
+                                    Task { await server.upload(task) }
+                                }
+                                .disabled(server.uploading != nil)
+                                .tint(.indigo)
+                            }
+                    }
+                } header: {
+                    Text("端末に保存済み")
+                } footer: {
+                    Text("タスクを左にスワイプすると、LIFECOREに保存できます。共有画像は端末に残ります。")
                 }
             }
             Section {
@@ -50,14 +83,64 @@ struct TaskList: View {
             }
         }
         .navigationTitle("タスク")
+        .task { await server.refresh() }
+        .refreshable { await server.refresh() }
+        .navigationDestination(for: ServerTask.self) { task in
+            serverDetail(task)
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("タスクを追加", systemImage: "plus") { editing = TaskItem() }
             }
         }
         .sheet(item: $editing) { task in
-            TaskEditor(initial: task, isNew: true, save: model.save)
+            TaskEditor(initial: task, isNew: true) { draft in
+                if model.storeTask(draft) {
+                    Task { await server.upload(draft) }
+                }
+            }
         }
+    }
+
+    private func serverRow(_ task: ServerTask) -> some View {
+        NavigationLink(value: task) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(task.title)
+                HStack {
+                    if task.important {
+                        Label("重要", systemImage: "flag.fill").foregroundStyle(.orange)
+                    }
+                    if let deadline = task.deadlineLabel, !deadline.isEmpty {
+                        Text(deadline).foregroundStyle(task.isOverdue == true ? Color.red : Color.secondary)
+                    }
+                    if task.effectiveWorkState != "not_started" { Text(task.stateLabel) }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func serverDetail(_ snapshot: ServerTask) -> some View {
+        let task = server.tasks.first { $0.id == snapshot.id } ?? snapshot
+        return List {
+            Section {
+                Text(task.title).font(.title2.weight(.semibold))
+                if task.important { Label("重要", systemImage: "flag.fill").foregroundStyle(.orange) }
+                LabeledContent("状態", value: task.stateLabel)
+                if let day = task.dueDay { LabeledContent("期限", value: day) }
+            }
+            if let description = task.description, !description.isEmpty {
+                Section("内容") { Text(description).textSelection(.enabled) }
+            }
+            if let local = server.links.first(where: { $0.value == task.id })?.key {
+                NavigationLink("端末の通知・作業設定", value: local)
+            }
+            Link("PC版と同じタスク管理を開く", destination: LIFECOREWebAddress.tasks)
+        }
+        .navigationTitle("タスク詳細")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func row(_ task: TaskItem) -> some View {

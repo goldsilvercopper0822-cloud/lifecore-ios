@@ -4,6 +4,7 @@ import WebKit
 enum LIFECOREWebAddress {
     static let host = "ohmkun1.tail30f179.ts.net"
     static let home = URL(string: "https://\(host)/")!
+    static let tasks = URL(string: "https://\(host)/static/lifecore-main30.html#tasks")!
 
     static func contains(_ url: URL) -> Bool {
         url.scheme == "https" && url.host == host && url.user == nil && url.password == nil
@@ -12,11 +13,12 @@ enum LIFECOREWebAddress {
 }
 
 struct LIFECOREWebScreen: View {
+    let openTasks: () -> Void
     @State private var failure: String?
     @State private var attempt = 0
 
     var body: some View {
-        LIFECOREWebView(failure: $failure)
+        LIFECOREWebView(failure: $failure, openTasks: openTasks)
             .id(attempt)
             .overlay {
                 if let failure {
@@ -41,14 +43,34 @@ struct LIFECOREWebScreen: View {
 
 private struct LIFECOREWebView: UIViewRepresentable {
     @Binding var failure: String?
+    let openTasks: () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(failure: $failure)
+        Coordinator(failure: $failure, openTasks: openTasks)
     }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        configuration.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "openTasks")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+            (() => {
+                const open = () => window.webkit.messageHandlers.openTasks.postMessage("tasks");
+                document.addEventListener("click", event => {
+                    if (!(event.target instanceof Element)) return;
+                    if (!event.target.closest('[data-nav="tasks"], #dashboard-tasks-all')) return;
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    open();
+                }, true);
+                window.addEventListener("hashchange", () => {
+                    if (window.location.hash === "#tasks") open();
+                });
+            })();
+            """,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
         let browser = WKWebView(frame: .zero, configuration: configuration)
         browser.allowsBackForwardNavigationGestures = true
         browser.navigationDelegate = context.coordinator
@@ -57,14 +79,30 @@ private struct LIFECOREWebView: UIViewRepresentable {
         return browser
     }
 
-    func updateUIView(_ browser: WKWebView, context: Context) {}
+    func updateUIView(_ browser: WKWebView, context: Context) {
+        context.coordinator.openTasks = openTasks
+    }
+
+    static func dismantleUIView(_ browser: WKWebView, coordinator: Coordinator) {
+        browser.configuration.userContentController.removeScriptMessageHandler(forName: "openTasks", contentWorld: .defaultClient)
+    }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let failure: Binding<String?>
+        var openTasks: () -> Void
 
-        init(failure: Binding<String?>) {
+        init(failure: Binding<String?>, openTasks: @escaping () -> Void) {
             self.failure = failure
+            self.openTasks = openTasks
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "openTasks", message.frameInfo.isMainFrame,
+                  message.body as? String == "tasks", let url = message.frameInfo.request.url,
+                  LIFECOREWebAddress.contains(url),
+                  url.path == "/" || url.path == "/static/lifecore-main30.html" else { return }
+            openTasks()
         }
 
         func webView(
