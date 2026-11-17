@@ -76,7 +76,7 @@ private struct CalendarSettings: View {
                     }
                     .disabled(model.connecting)
                 } footer: {
-                    Text("iPhoneでTailscaleを有効にしてください。サーバー側でAPIトークンを設定している場合だけ入力します。")
+                    Text("この端末でTailscaleを有効にしてください。サーバー側でAPIトークンを設定している場合だけ入力します。")
                 }
                 if model.connecting { ProgressView("接続を確認中") }
                 if !model.calendarStatus.isEmpty { Text(model.calendarStatus) }

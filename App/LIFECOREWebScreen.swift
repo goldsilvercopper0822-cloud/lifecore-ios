@@ -141,7 +141,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
         private func showConnectionFailure(_ error: Error) {
             let underlying = error as NSError
             if underlying.domain == NSURLErrorDomain && underlying.code == NSURLErrorCancelled { return }
-            failure.wrappedValue = "iPhoneのTailscale接続と、Windows上のLIFECOREが起動しているか確認してください。"
+            failure.wrappedValue = "端末のTailscale接続と、Windows上のLIFECOREが起動しているか確認してください。"
         }
     }
 }

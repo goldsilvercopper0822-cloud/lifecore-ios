@@ -16,7 +16,7 @@ struct TaskList: View {
             Section {
                 Toggle("重要だけ表示", isOn: $importantOnly)
             } footer: {
-                Text("このiPhoneに保存したタスク")
+                Text("この端末に保存したタスク")
             }
             if !model.captures.isEmpty {
                 Section("共有から追加") {

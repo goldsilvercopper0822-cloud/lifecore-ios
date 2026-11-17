@@ -132,7 +132,7 @@ final class AppModel: ObservableObject {
     func authorize() async {
         do {
             let allowed = try await notifier.requestPermission()
-            notificationStatus = allowed ? "通知が許可されています。" : "iPhoneの設定でLIFECOREの通知を許可してください。"
+            notificationStatus = allowed ? "通知が許可されています。" : "端末の設定でLIFECOREの通知を許可してください。"
             if allowed { reconcileReminders() }
         } catch {
             alert = "通知の許可を確認できませんでした。"
@@ -145,7 +145,7 @@ final class AppModel: ObservableObject {
         defer { testInProgress = false }
         do {
             guard try await notifier.requestPermission() else {
-                alert = "iPhoneの設定でLIFECOREの通知を許可してください。"
+                alert = "端末の設定でLIFECOREの通知を許可してください。"
                 return
             }
             guard let current = tasks.first(where: { $0.id == task.id && $0.important && $0.phase != .completed })
@@ -221,7 +221,7 @@ final class AppModel: ObservableObject {
         } catch let error as CalendarConnection.Failure {
             calendarStatus = error.localizedDescription
         } catch {
-            calendarStatus = "LIFECOREに接続できません。iPhoneのTailscale接続を確認してください。"
+            calendarStatus = "LIFECOREに接続できません。端末のTailscale接続を確認してください。"
         }
         return false
     }
