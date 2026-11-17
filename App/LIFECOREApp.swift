@@ -42,6 +42,16 @@ struct LIFECOREApp: App {
                 .accessibilityIdentifier("lifecore-service-picker")
                 .modifier(TopPickerStyle(maxWidth: 460))
 
+                if service == .main {
+                    Picker("LIFECORE内の画面を切り替える", selection: $tab) {
+                        ForEach(Tab.allCases, id: \.self) { section in
+                            Text(section.title).tag(section)
+                        }
+                    }
+                    .accessibilityIdentifier("lifecore-section-picker")
+                    .modifier(TopPickerStyle(maxWidth: 360))
+                }
+
                 ZStack {
                     ForEach(LIFECOREService.allCases, id: \.self) { entry in
                         if entry == service || visitedServices.contains(entry) {
@@ -92,27 +102,17 @@ struct LIFECOREApp: App {
     @ViewBuilder
     private func serviceContent(_ entry: LIFECOREService) -> some View {
         if entry == .main {
-            VStack(spacing: 0) {
-                Picker("LIFECORE内の画面を切り替える", selection: $tab) {
-                    ForEach(Tab.allCases, id: \.self) { section in
-                        Text(section.title).tag(section)
+            ZStack {
+                ForEach(Tab.allCases, id: \.self) { section in
+                    if section == tab || visitedTabs.contains(section) {
+                        content(for: section)
+                            .opacity(section == tab ? 1 : 0)
+                            .allowsHitTesting(section == tab)
+                            .accessibilityHidden(section != tab)
                     }
                 }
-                .accessibilityIdentifier("lifecore-section-picker")
-                .modifier(TopPickerStyle(maxWidth: 360))
-
-                ZStack {
-                    ForEach(Tab.allCases, id: \.self) { section in
-                        if section == tab || visitedTabs.contains(section) {
-                            content(for: section)
-                                .opacity(section == tab ? 1 : 0)
-                                .allowsHitTesting(section == tab)
-                                .accessibilityHidden(section != tab)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             webScreen(entry)
         }
