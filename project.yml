@@ -162,6 +162,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yutakaueno.lifecore.tests
         GENERATE_INFOPLIST_FILE: YES
+  LIFECORENavigationTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [NavigationTests]
+    dependencies:
+      - target: LIFECORE
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yutakaueno.lifecore.navigation-tests
+        TEST_TARGET_NAME: LIFECORE
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   LIFECORE:
     build:
@@ -170,6 +181,7 @@ schemes:
     test:
       targets:
         - LIFECORETests
+        - LIFECORENavigationTests
 
   LIFECOREWatch:
     build:
