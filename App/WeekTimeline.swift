@@ -68,11 +68,7 @@ struct WeekTimeline: View {
                         }
                         .frame(width: width, height: 44)
                         .background(isSelected ? Color.accentColor.opacity(0.10) : .clear)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-            updateDropSurface(.init(frame: frame, gutter: gutter, columnWidth: width,
-                                    hourHeight: hourHeight, days: columns.map(\.day)))
-        }
-        .contentShape(Rectangle())
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(JapanTime.date(column.day))
@@ -176,6 +172,10 @@ struct WeekTimeline: View {
                 }
             }
             .padding(.leading, gutter)
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            updateDropSurface(.init(frame: frame, gutter: gutter, columnWidth: width,
+                                    hourHeight: hourHeight, days: columns.map(\.day)))
         }
         .contentShape(Rectangle())
         .onDrop(of: [UTType.text], delegate: CalendarTaskDrop { point in

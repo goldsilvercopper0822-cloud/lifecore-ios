@@ -25,7 +25,7 @@ workflows:
       - name: Run logic checks on iPhone and iPad simulators
         script: |
           set -euo pipefail
-          for device_family in iPhone iPad; do
+          for device_family in iPad iPhone; do
             device_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith(sys.argv[1]) and d["isAvailable"]))' "$device_family")
             xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE \
               -destination "platform=iOS Simulator,id=$device_id" -derivedDataPath build \
