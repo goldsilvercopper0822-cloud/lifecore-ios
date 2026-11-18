@@ -312,12 +312,12 @@ struct DayCalendar: View {
                     .gesture(
                         LongPressGesture(minimumDuration: 0.4)
                             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                            .exclusively(before: TapGesture())
                             .onChanged { value in
-                                if case .first(.second(true, let drag)) = value {
+                                if case .second(true, let drag) = value {
                                     dragPosition = drag?.location
                                 }
                             }
+                            .exclusively(before: TapGesture())
                             .onEnded { value in
                                 defer { dragPosition = nil }
                                 switch value {
