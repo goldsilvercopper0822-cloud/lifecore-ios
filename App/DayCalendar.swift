@@ -287,7 +287,7 @@ struct DayCalendar: View {
     private var taskColumn: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("やること").font(.headline).padding([.top, .horizontal], 12)
-            Text("時間枠にドラッグして配置").font(.caption).foregroundStyle(.secondary)
+            Text("右端を長押しして時間枠へ移動").font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("calendar-drag-instructions")
                 .padding(.horizontal, 12)
             List {
@@ -297,40 +297,39 @@ struct DayCalendar: View {
                     Text("未配置のタスクはありません").foregroundStyle(.secondary)
                 }
                 ForEach(localFeed?.unscheduled ?? []) { task in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(task.summary).foregroundStyle(.primary)
-                        if let deadline = task.deadlineDate {
-                            Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Button { choose(task) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(task.summary).foregroundStyle(.primary)
+                                if let deadline = task.deadlineDate {
+                                    Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
+                        Image(systemName: "line.3.horizontal")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 44)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("長押しして時間枠へ移動")
+                            .accessibilityIdentifier("calendar-task-drag-\(task.id)")
+                            .gesture(
+                                LongPressGesture(minimumDuration: 0.4)
+                                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                                    .onChanged { value in
+                                        if case .second(true, let drag) = value { dragPosition = drag?.location }
+                                    }
+                                    .onEnded { value in
+                                        defer { dragPosition = nil }
+                                        guard case .second(true, let drag) = value, let drag,
+                                              let date = dropSurface?.date(at: drag.location) else { return }
+                                        _ = placeDroppedTask("lifecore-calendar-new:\(task.id)", on: date)
+                                    }
+                            )
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
-                    .accessibilityAction { choose(task) }
-                    .gesture(
-                        LongPressGesture(minimumDuration: 0.4)
-                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                            .onChanged { value in
-                                if case .second(true, let drag) = value {
-                                    dragPosition = drag?.location
-                                }
-                            }
-                            .exclusively(before: TapGesture())
-                            .onEnded { value in
-                                defer { dragPosition = nil }
-                                switch value {
-                                case .first(.second(true, let drag)):
-                                    guard let drag, let date = dropSurface?.date(at: drag.location) else { return }
-                                    _ = placeDroppedTask("lifecore-calendar-new:\(task.id)", on: date)
-                                case .second:
-                                    choose(task)
-                                default:
-                                    break
-                                }
-                            }
-                    )
                 }
             }
             .listStyle(.plain)

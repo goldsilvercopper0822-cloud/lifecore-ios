@@ -22,7 +22,7 @@ final class TopNavigationTests: XCTestCase {
             let targetID = mode == "日" ? "calendar-event-layout-wide" : "week-event-week-first"
             let target = app.buttons[targetID]
             XCTAssertTrue(target.waitForExistence(timeout: 10))
-            source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            app.images["calendar-task-drag-424242"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
             XCTAssertTrue(app.navigationBars["作業予定"].waitForExistence(timeout: 10))
             XCTAssertTrue(app.buttons["calendar-placement-save"].isEnabled)
             let attachment = XCTAttachment(screenshot: app.screenshot())
