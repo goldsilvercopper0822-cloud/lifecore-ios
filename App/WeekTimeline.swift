@@ -9,6 +9,7 @@ struct WeekTimeline: View {
     let openEvent: (ScheduleItem) -> Void
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
+    let updateDropSurface: (CalendarDropSurface) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 54
     @ScaledMetric(relativeTo: .caption) private var preferredGutter: CGFloat = 46
@@ -67,7 +68,11 @@ struct WeekTimeline: View {
                         }
                         .frame(width: width, height: 44)
                         .background(isSelected ? Color.accentColor.opacity(0.10) : .clear)
-                        .contentShape(Rectangle())
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            updateDropSurface(.init(frame: frame, gutter: gutter, columnWidth: width,
+                                    hourHeight: hourHeight, days: columns.map(\.day)))
+        }
+        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(JapanTime.date(column.day))

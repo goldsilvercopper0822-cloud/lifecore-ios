@@ -60,6 +60,7 @@ struct DayTimeline: View {
     let openEvent: (ScheduleItem) -> Void
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
+    let updateDropSurface: (CalendarDropSurface) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 60
     @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 55
@@ -141,6 +142,11 @@ struct DayTimeline: View {
                     }
                 }
                 .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                updateDropSurface(.init(frame: frame, gutter: gutter + 8,
+                                        columnWidth: max(1, width - gutter - 20),
+                                        hourHeight: hourHeight, days: [day]))
             }
             .contentShape(Rectangle())
             .onDrop(of: [UTType.text], delegate: CalendarTaskDrop { point in
@@ -243,5 +249,21 @@ struct CalendarTaskDrop: DropDelegate {
             }
         }
         return true
+    }
+}
+
+struct CalendarDropSurface {
+    let frame: CGRect
+    let gutter: CGFloat
+    let columnWidth: CGFloat
+    let hourHeight: CGFloat
+    let days: [Date]
+
+    func date(at point: CGPoint) -> Date? {
+        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
+        guard frame.contains(point), local.x >= gutter, columnWidth > 0 else { return nil }
+        let column = Int((local.x - gutter) / columnWidth)
+        guard days.indices.contains(column) else { return nil }
+        return CalendarWorkDrag.date(day: days[column], y: local.y, hourHeight: hourHeight)
     }
 }

@@ -21,6 +21,8 @@ struct DayCalendar: View {
     @State private var showTasks = false
     @State private var showConnection = false
     @AppStorage("lifecore.calendar.display-colors") private var colorData = Data()
+    @State private var dragPosition: CGPoint?
+    @State private var dropSurface: CalendarDropSurface?
     @State private var contentWidth: CGFloat = 0
     @State private var inspectedEvent: ScheduleItem?
     @State private var displayedEvent: ScheduleItem?
@@ -113,14 +115,14 @@ struct DayCalendar: View {
                 switch display {
                 case .day:
                     DayTimeline(day: day, items: events, openEvent: inspect,
-                                dropTask: placeDroppedTask, eventColor: eventColor)
+                                dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 })
                         .id(day)
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
                                  items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
                                  openDay: { day = $0; display = .day },
-                                 openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor)
+                                 openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 })
                         .id(period.start)
                         .frame(maxHeight: .infinity)
                 case .month:
@@ -149,6 +151,16 @@ struct DayCalendar: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(.bar)
+        }
+        .overlay(alignment: .topLeading) {
+            if dragPosition != nil {
+                Text("配置する時間まで移動")
+                    .font(.caption.weight(.semibold))
+                    .padding(10)
+                    .background(.regularMaterial, in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .allowsHitTesting(false)
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         .onChange(of: usesInspector) { _, wide in
@@ -298,9 +310,19 @@ struct DayCalendar: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
-                    .onDrag {
-                        NSItemProvider(object: "lifecore-calendar-new:\(task.id)" as NSString)
-                    }
+                    .highPriorityGesture(
+                        LongPressGesture(minimumDuration: 0.4)
+                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                            .onChanged { value in
+                                if case .second(true, let drag) = value { dragPosition = drag?.location }
+                            }
+                            .onEnded { value in
+                                defer { dragPosition = nil }
+                                guard case .second(true, let drag) = value, let drag,
+                                      let date = dropSurface?.date(at: drag.location) else { return }
+                                _ = placeDroppedTask("lifecore-calendar-new:\(task.id)", on: date)
+                            }
+                    )
                 }
             }
             .listStyle(.plain)
