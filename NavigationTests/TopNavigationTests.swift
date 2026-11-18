@@ -31,23 +31,28 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(picker.buttons["カレンダー"].waitForExistence(timeout: 10))
         picker.buttons["カレンダー"].tap()
 
+        // Measure against the calendar pane when the iPad sidebar is open.
+        let sidebarWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad && app.frame.width >= 760 ? 217 : 0
+        let calendarLeft = app.frame.minX + sidebarWidth
+        let calendarWidth = app.frame.width - sidebarWidth
+
         let event = app.buttons["calendar-event-layout-wide"]
         XCTAssertTrue(event.waitForExistence(timeout: 10))
         XCTAssertTrue(event.isHittable)
-        XCTAssertLessThan(event.frame.minX, app.frame.width * 0.25)
-        XCTAssertGreaterThan(event.frame.width, app.frame.width * 0.65)
+        XCTAssertLessThan(event.frame.minX, calendarLeft + calendarWidth * 0.25)
+        XCTAssertGreaterThan(event.frame.width, calendarWidth * 0.65)
         XCTAssertTrue(event.label.contains("表示幅を確認する"))
 
         let hour = app.staticTexts["calendar-hour-9"]
         XCTAssertTrue(hour.exists)
-        XCTAssertLessThan(hour.frame.maxX, app.frame.width * 0.25)
+        XCTAssertLessThan(hour.frame.maxX, calendarLeft + calendarWidth * 0.25)
 
         let left = app.buttons["calendar-event-layout-left"]
         let right = app.buttons["calendar-event-layout-right"]
         XCTAssertTrue(left.exists)
         XCTAssertTrue(right.exists)
-        XCTAssertGreaterThan(left.frame.width, app.frame.width * 0.28)
-        XCTAssertGreaterThan(right.frame.width, app.frame.width * 0.28)
+        XCTAssertGreaterThan(left.frame.width, calendarWidth * 0.28)
+        XCTAssertGreaterThan(right.frame.width, calendarWidth * 0.28)
         XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX + 1)
         XCTAssertLessThanOrEqual(right.frame.maxX, app.frame.maxX)
 
