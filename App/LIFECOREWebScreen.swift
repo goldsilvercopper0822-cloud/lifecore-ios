@@ -17,6 +17,12 @@ enum LIFECOREService: String, CaseIterable {
     case study = "Study"
     case helth = "Helth"
 
+    static var businessWork: URL {
+        var address = URLComponents(url: Self.business.home, resolvingAgainstBaseURL: false)!
+        address.fragment = "business/consulting/work"
+        return address.url!
+    }
+
     var home: URL {
         let host = LIFECOREWebAddress.host
         switch self {

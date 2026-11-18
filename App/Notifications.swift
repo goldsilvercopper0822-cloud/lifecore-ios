@@ -80,6 +80,7 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
 final class RouteInbox: ObservableObject {
     @Published var route: AppRoute?
     @Published var notificationID: String?
+    @Published var alarmTaskKey: String?
 }
 
 actor ImportantNotifications {

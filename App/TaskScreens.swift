@@ -426,6 +426,9 @@ struct TaskList: View {
                 await server.refresh(snapshotScope, filter: filter)
             }
             if !task.completed {
+                ServerTaskFocusSection(task: task) {
+                    await server.refresh(snapshotScope, filter: filter)
+                }
                 Button("空き時間を探して予定に入れる", systemImage: "calendar.badge.plus") { scheduling = task }
             }
             if let local = server.links.first(where: { $0.value == task.id })?.key {
@@ -489,7 +492,8 @@ struct TaskDetail: View {
                         }
                     }
                     if #available(iOS 26.0, *) {
-                        TaskAlarmSection(taskKey: "device-\(task.id)", title: task.title)
+                        TaskAlarmSection(taskKey: "device-\(task.id)", title: task.title,
+                                         start: task.scheduled, completed: task.phase == .completed)
                             .id(task.id)
                     }
                     if let id = task.attachmentID, let capture = SharedCapture.read(id) {
@@ -503,7 +507,7 @@ struct TaskDetail: View {
                     if task.phase != .completed {
                         Section {
                             if task.phase == .open {
-                                Button("今すぐ始める", systemImage: "play.fill") {
+                                Button("着手する（25分）", systemImage: "play.fill") {
                                     model.applyTaskCommand(.start, id: task.id)
                                 }
                             }

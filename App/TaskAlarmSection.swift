@@ -1,27 +1,43 @@
 import AlarmKit
+import AppIntents
 import SwiftUI
 
 @available(iOS 26.0, *)
 struct TaskAlarmSection: View {
     let title: String
+    let start: Date?
+    let completed: Bool
+    let taskKey: String
+    @AppStorage private var followsStart: Bool
     @AppStorage private var alarmID: String
     @State private var date = Date.now.addingTimeInterval(300)
     @State private var scheduledDate: Date?
     @State private var busy = false
     @State private var error: String?
 
-    init(taskKey: String, title: String) {
+    init(taskKey: String, title: String, start: Date? = nil, completed: Bool = false) {
         self.title = title
+        self.taskKey = taskKey
+        self.start = start
+        self.completed = completed
+        _followsStart = AppStorage(wrappedValue: false, "taskAlarmFollowsStart.\(taskKey)")
         _alarmID = AppStorage(wrappedValue: "", "taskAlarm.\(taskKey)")
     }
 
     var body: some View {
         Section {
+            if let start, start > .now, !completed {
+                Toggle("開始時刻にアラームを鳴らす", isOn: $followsStart)
+                    .disabled(busy)
+            }
             if let scheduledDate {
                 LabeledContent("設定済み", value: JapanTime.date(scheduledDate) + " " + JapanTime.clock(scheduledDate))
-                Button("アラームを解除", role: .destructive) { cancel() }
+                Button("アラームを解除", role: .destructive) {
+                    cancel()
+                    if alarmID.isEmpty { followsStart = false }
+                }
                     .disabled(busy)
-            } else {
+            } else if !completed {
                 DatePicker("鳴らす日時", selection: $date, in: Date.now...)
                 Button("アラームを設定", systemImage: "alarm") {
                     busy = true
@@ -37,7 +53,29 @@ struct TaskAlarmSection: View {
             Text("この端末で鳴ります。タスクの期限とは別に設定します。")
         }
         .environment(\.timeZone, JapanTime.zone)
-        .task { refresh() }
+        .task(id: start) { await syncStart() }
+        .onChange(of: completed) { _, _ in Task { await syncStart() } }
+        .onChange(of: followsStart) { _, enabled in
+            if enabled { Task { await syncStart() } }
+            else if scheduledDate == start { cancel() }
+        }
+    }
+
+    private func syncStart() async {
+        refresh()
+        guard !busy else { return }
+        if completed || (followsStart && start == nil) {
+            cancel()
+            if alarmID.isEmpty { followsStart = false }
+            return
+        }
+        guard followsStart, let start, start > .now, start != scheduledDate else { return }
+        cancel()
+        guard alarmID.isEmpty else { return }
+        date = start
+        busy = true
+        await schedule()
+        if alarmID.isEmpty { followsStart = false }
     }
 
     private func refresh() {
@@ -71,14 +109,17 @@ struct TaskAlarmSection: View {
             guard alarmID.isEmpty else { return }
             let alert = AlarmPresentation.Alert(
                 title: LocalizedStringResource(stringLiteral: title),
-                stopButton: AlarmButton(text: "停止", textColor: .white, systemImageName: "stop.circle")
+                stopButton: AlarmButton(text: "停止", textColor: .white, systemImageName: "stop.circle"),
+                secondaryButton: AlarmButton(text: "タスクを開く", textColor: .white, systemImageName: "arrow.up.right"),
+                secondaryButtonBehavior: .custom
             )
             let attributes = AlarmAttributes<TaskAlarmMetadata>(
                 presentation: AlarmPresentation(alert: alert), tintColor: .blue
             )
             let id = UUID()
             let alarm = try await AlarmManager.shared.schedule(
-                id: id, configuration: .alarm(schedule: .fixed(date), attributes: attributes)
+                id: id, configuration: .alarm(schedule: .fixed(date), attributes: attributes,
+                                              secondaryIntent: OpenAlarmTask(taskKey: taskKey))
             )
             alarmID = alarm.id.uuidString
             scheduledDate = date
@@ -103,3 +144,21 @@ struct TaskAlarmSection: View {
 
 @available(iOS 26.0, *)
 private struct TaskAlarmMetadata: AlarmMetadata {}
+
+@available(iOS 26.0, *)
+struct OpenAlarmTask: LiveActivityIntent {
+    static let title: LocalizedStringResource = "LIFECOREのタスクを開く"
+    static let openAppWhenRun = true
+
+    @Parameter(title: "タスク") var taskKey: String
+
+    init() {}
+    init(taskKey: String) { self.taskKey = taskKey }
+
+    func perform() async throws -> some IntentResult {
+        await MainActor.run {
+            NotificationRouter.sharedRoute.alarmTaskKey = taskKey
+        }
+        return .result()
+    }
+}

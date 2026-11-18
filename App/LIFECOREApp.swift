@@ -104,6 +104,21 @@ struct LIFECOREApp: App {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                HStack {
+                    Button {
+                        service = .main
+                        openSection(.tasks)
+                    } label: {
+                        Label("タスク", systemImage: "checklist").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    Button {
+                        service = .business
+                        destinations[.business] = LIFECOREWebDestination(url: LIFECOREService.businessWork)
+                    } label: {
+                        Label("動画", systemImage: "play.rectangle").frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
+                .background(.bar)
             }
             .onChange(of: service) { _, current in
                 visitedServices.insert(current)
@@ -149,6 +164,15 @@ struct LIFECOREApp: App {
                 service = .main
                 mainWeb = nil
                 tab = .home
+            }
+            .onChange(of: inbox.alarmTaskKey, initial: true) { _, key in
+                guard let key else { return }
+                inbox.alarmTaskKey = nil
+                if key.hasPrefix("server-"), let id = Int(key.dropFirst(7)) {
+                    openServerTask(id)
+                } else if key.hasPrefix("device-"), let id = UUID(uuidString: String(key.dropFirst(7))) {
+                    open(.task(id))
+                }
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
@@ -287,6 +311,7 @@ struct LIFECOREApp: App {
             do {
                 let task: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(id)")
                 guard task.id == id else { throw ServerTasks.Failure.invalidResponse }
+                service = .main
                 openSection(.tasks)
                 requestedTask = task
             } catch {

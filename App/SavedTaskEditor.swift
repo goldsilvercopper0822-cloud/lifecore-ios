@@ -6,6 +6,7 @@ struct SavedTaskEditor: View {
     let didSave: () async -> Void
 
     @State private var snapshot: Snapshot?
+    @State private var planning: TaskPlanning.Detail?
     @State private var draft = Draft()
     @State private var original = Draft()
     @State private var loading = true
@@ -66,8 +67,9 @@ struct SavedTaskEditor: View {
                 if !original.project.isEmpty { LabeledContent("案件", value: original.project) }
             }
         }
-        if #available(iOS 26.0, *) {
-            TaskAlarmSection(taskKey: "server-\(task.id)", title: snapshot == nil ? task.title : original.title)
+        if #available(iOS 26.0, *), let planning {
+            TaskAlarmSection(taskKey: "server-\(task.id)", title: snapshot == nil ? task.title : original.title,
+                             start: alarmStart(planning.scheduleAt), completed: task.completed)
                 .id(task.id)
         }
         Section {
@@ -89,6 +91,18 @@ struct SavedTaskEditor: View {
         }
         .onChange(of: draft) { _, _ in requestID = UUID() }
         .task(id: task.id) { await load() }
+        .task(id: task) {
+            guard #available(iOS 26.0, *) else { return }
+            planning = try? await TaskPlanning.detail(task.id)
+        }
+    }
+
+    private func alarmStart(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: value) { return date }
+        iso.formatOptions.insert(.withFractionalSeconds)
+        return iso.date(from: value)
     }
 
     private var deadlineLabel: String? {
