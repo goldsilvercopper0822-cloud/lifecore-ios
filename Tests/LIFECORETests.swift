@@ -43,12 +43,16 @@ final class LIFECORETests: XCTestCase {
     func testTaskStateFiltersAreSentBeforePagination() throws {
         let states: [(TaskListScope?, String)] = [(.open, "not_completed"), (.completed, "completed"), (nil, "")]
         for (scope, expectedState) in states {
-            let query = try ServerTasks.pageQuery(offset: 50, search: "", details: false, state: scope)
+            let query = try ServerTasks.pageQuery(offset: 50, search: "編集", details: false, state: scope,
+                                                category: "仕事", project: "id:project-42")
             let window = try XCTUnwrap(query.first { $0.name == "window" }?.value)
             let data = try XCTUnwrap(window.data(using: .utf8))
             let filter = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             XCTAssertEqual(filter["state"] as? String, expectedState)
             XCTAssertEqual(filter["offset"] as? Int, 50)
+            XCTAssertEqual(filter["search"] as? String, "編集")
+            XCTAssertEqual(filter["category"] as? String, "仕事")
+            XCTAssertEqual(filter["project"] as? String, "id:project-42")
         }
         XCTAssertTrue(TaskListScope.open.includes(completed: false))
         XCTAssertFalse(TaskListScope.open.includes(completed: true))

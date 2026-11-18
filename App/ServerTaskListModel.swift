@@ -7,6 +7,7 @@ final class ServerTaskListModel: ObservableObject {
         var message: String?
         var nextOffset: Int?
         var hasLoaded = false
+        fileprivate var filter = ServerTasks.Filter()
         fileprivate var requestID: UUID?
 
         var loading: Bool { requestID != nil }
@@ -37,30 +38,33 @@ final class ServerTaskListModel: ObservableObject {
         }
     }
 
-    func page(for scope: TaskListScope) -> TaskPage {
-        pages[scope] ?? TaskPage()
+    func page(for scope: TaskListScope, filter: ServerTasks.Filter = .init()) -> TaskPage {
+        guard let page = pages[scope], page.filter == filter else { return TaskPage() }
+        return page
     }
 
-    func refresh(_ scope: TaskListScope) async {
-        await load(scope, offset: 0)
+    func refresh(_ scope: TaskListScope, filter: ServerTasks.Filter = .init()) async {
+        await load(scope, offset: 0, filter: filter)
     }
 
-    func loadMore(_ scope: TaskListScope) async {
-        let page = page(for: scope)
+    func loadMore(_ scope: TaskListScope, filter: ServerTasks.Filter = .init()) async {
+        let page = page(for: scope, filter: filter)
         guard !page.loading, let nextOffset = page.nextOffset else { return }
-        await load(scope, offset: nextOffset)
+        await load(scope, offset: nextOffset, filter: filter)
     }
 
-    private func load(_ scope: TaskListScope, offset: Int) async {
+    private func load(_ scope: TaskListScope, offset: Int, filter: ServerTasks.Filter) async {
         let requestID = UUID()
-        var current = page(for: scope)
+        var current = page(for: scope, filter: filter)
+        current.filter = filter
         current.requestID = requestID
         pages[scope] = current
         defer {
             if pages[scope]?.requestID == requestID { pages[scope]?.requestID = nil }
         }
         do {
-            let result = try await ServerTasks.page(offset: offset, details: true, state: scope)
+            let result = try await ServerTasks.page(offset: offset, search: filter.search, details: true,
+                                                    state: scope, category: filter.category, project: filter.project)
             try Task.checkCancellation()
             guard pages[scope]?.requestID == requestID else { return }
             if let next = result.nextOffset, next <= offset { throw ServerTasks.Failure.invalidResponse }
@@ -103,7 +107,9 @@ final class ServerTaskListModel: ObservableObject {
             staged.removeValue(forKey: task.id)
             try persist(links: committed, drafts: staged)
             transferMessage = "LIFECOREに保存しました。"
-            await refresh(.open)
+            if pages[.open]?.loading != true {
+                await refresh(.open, filter: pages[.open]?.filter ?? .init())
+            }
         } catch {
             transferMessage = error.localizedDescription
         }

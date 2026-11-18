@@ -11,6 +11,7 @@ struct ServerTask: Decodable, Identifiable, Hashable {
     let isOverdue: Bool?
     let description: String?
     let workRevision: Int?
+    let category: String?
 
     var important: Bool { priority == "高" }
     var completed: Bool { effectiveWorkState == "completed" }
@@ -51,6 +52,29 @@ enum TaskListScope: String, CaseIterable, Hashable {
 }
 
 enum ServerTasks {
+    struct Taxonomy: Decodable {
+        struct Project: Decodable, Identifiable {
+            let id: String
+            let title: String
+            let businessName: String
+            let clientName: String
+        }
+
+        let categories: [String]
+        let projects: [Project]
+        let legacyProjects: [String]
+    }
+
+    struct Filter: Hashable {
+        var search = ""
+        var category = ""
+        var project = ""
+    }
+
+    static func taxonomy() async throws -> Taxonomy {
+        try await send(path: "/api/task-taxonomy")
+    }
+
     struct Page: Decodable {
         let tasks: [ServerTask]
         let nextOffset: Int?
@@ -107,12 +131,13 @@ enum ServerTasks {
     }
 
     static func page(offset: Int = 0, search: String = "", details: Bool = false,
-                     state: TaskListScope? = nil) async throws -> Page {
+                     state: TaskListScope? = nil, category: String = "", project: String = "") async throws -> Page {
         try await send(path: "/api/task-views", query: pageQuery(offset: offset, search: search,
-                                                                        details: details, state: state))
+                                                  details: details, state: state, category: category, project: project))
     }
 
-    static func pageQuery(offset: Int, search: String, details: Bool, state: TaskListScope?) throws -> [URLQueryItem] {
+    static func pageQuery(offset: Int, search: String, details: Bool, state: TaskListScope?,
+                          category: String = "", project: String = "") throws -> [URLQueryItem] {
         struct Window: Encodable {
             let view = "list"
             let action = "page"
@@ -123,8 +148,11 @@ enum ServerTasks {
             let search: String
             let descriptions: Bool
             let state: String
+            let category: String
+            let project: String
         }
-        let filter = Window(offset: offset, search: search, descriptions: details, state: state?.rawValue ?? "")
+        let filter = Window(offset: offset, search: search, descriptions: details, state: state?.rawValue ?? "",
+                            category: category, project: project)
         return [
             URLQueryItem(name: "screen", value: "true"),
             URLQueryItem(name: "pending", value: "false"),

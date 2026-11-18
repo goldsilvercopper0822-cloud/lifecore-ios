@@ -9,14 +9,43 @@ struct TaskList: View {
     @State private var editing: TaskItem?
     @State private var importantOnly = false
     @State private var scope: TaskListScope = .open
+    @State private var search = ""
+    @State private var category = ""
+    @State private var project = ""
+    @State private var projectTitle = ""
+    @State private var priorityGroup: PriorityGroup?
+    @State private var taxonomy: ServerTasks.Taxonomy?
+    @State private var taxonomyUnavailable = false
+
+    private struct Query: Hashable {
+        let scope: TaskListScope
+        let filter: ServerTasks.Filter
+    }
 
     var body: some View {
-        let page = server.page(for: scope)
-        let serverTasks = page.tasks.filter { !importantOnly || $0.important }
+        let searchTerm = String(search.trimmingCharacters(in: .whitespacesAndNewlines).prefix(500))
+        let filter = ServerTasks.Filter(search: searchTerm,
+                                        category: category, project: project)
+        let query = Query(scope: scope, filter: filter)
+        let page = server.page(for: scope, filter: filter)
+        let calendar = JapanTime.calendar
+        let today = calendar.startOfDay(for: .now)
+        let urgentBefore = calendar.date(byAdding: .day, value: 2, to: today) ?? today
+        let usesPriority = scope == .open && UIDevice.current.userInterfaceIdiom == .phone
+        let tasks = page.tasks.filter { !importantOnly || $0.important }
+        let groups = Dictionary(grouping: tasks) {
+            PriorityGroup(task: $0, urgentBefore: urgentBefore)
+        }
+        let serverTasks = (usesPriority ? priorityGroup : nil).map { groups[$0] ?? [] } ?? tasks
         let remaining = model.tasks.filter {
             scope.includes(completed: $0.phase == .completed)
                 && (!importantOnly || $0.important)
                 && server.links[$0.id] == nil
+                && filter.category.isEmpty && filter.project.isEmpty
+                && (filter.search.isEmpty || $0.title.localizedStandardContains(filter.search))
+                && (!usesPriority || priorityGroup == nil || priorityGroup == PriorityGroup(
+                    important: $0.important, urgent: $0.due.map { $0 < urgentBefore } ?? false
+                ))
         }.sorted {
             if $0.important != $1.important { return $0.important }
             return ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture)
@@ -29,7 +58,20 @@ struct TaskList: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                Toggle("重要だけ表示", isOn: $importantOnly)
+                if usesPriority {
+                    Picker("優先度で絞る", selection: $priorityGroup) {
+                        Text("すべて").tag(nil as PriorityGroup?)
+                        ForEach(PriorityGroup.allCases) { group in
+                            Text(group.rawValue).tag(Optional(group))
+                        }
+                    }
+                } else {
+                    Toggle("重要だけ表示", isOn: $importantOnly)
+                }
+                if let taxonomy { taxonomyFilters(taxonomy) }
+                if taxonomyUnavailable {
+                    Button("分類を再読み込み", systemImage: "arrow.clockwise") { Task { await loadTaxonomy() } }
+                }
                 if server.uploading != nil { ProgressView("LIFECOREに保存中") }
                 if let status = server.transferMessage { Text(status).font(.footnote) }
             }
@@ -38,7 +80,7 @@ struct TaskList: View {
                 if let message = page.message {
                     Text(message).font(.footnote).foregroundStyle(.secondary)
                     Button("LIFECOREを再読み込み", systemImage: "arrow.clockwise") {
-                        Task { await server.refresh(scope) }
+                        Task { await server.refresh(query.scope, filter: query.filter) }
                     }
                 }
                 if scope == .completed || UIDevice.current.userInterfaceIdiom != .phone {
@@ -46,20 +88,20 @@ struct TaskList: View {
                 }
                 if page.hasLoaded, page.message == nil, !page.loading, page.nextOffset == nil,
                    serverTasks.isEmpty, remaining.isEmpty {
-                    Text(importantOnly ? "該当する重要タスクはありません" : scope.emptyMessage)
+                    Text(filter != .init() || (usesPriority && priorityGroup != nil) ? "条件に合うタスクはありません" :
+                         importantOnly ? "該当する重要タスクはありません" : scope.emptyMessage)
                         .foregroundStyle(.secondary)
                 }
             }
-            if scope == .open, UIDevice.current.userInterfaceIdiom == .phone {
-                let groups = Dictionary(grouping: serverTasks) { DeadlineGroup(task: $0, now: .now) }
-                ForEach(DeadlineGroup.allCases) { group in
-                    if let tasks = groups[group], !tasks.isEmpty {
+            if usesPriority {
+                ForEach(PriorityGroup.allCases) { group in
+                    if (priorityGroup == nil || priorityGroup == group), let tasks = groups[group], !tasks.isEmpty {
                         Section(group.rawValue) { ForEach(tasks) { serverRow($0) } }
                     }
                 }
             }
             if page.nextOffset != nil {
-                Button("さらに表示") { Task { await server.loadMore(scope) } }.disabled(page.loading)
+                Button("さらに表示") { Task { await server.loadMore(query.scope, filter: query.filter) } }.disabled(page.loading)
             }
             if scope == .open, !model.captures.isEmpty {
                 Section("共有から追加") {
@@ -104,12 +146,23 @@ struct TaskList: View {
             }
         }
         .navigationTitle("タスク")
-        .task(id: active ? scope : nil) {
-            if active { await server.refresh(scope) }
+        .searchable(text: $search, prompt: "タスク名・案件・カテゴリを検索")
+        .task(id: active ? query : nil) {
+            guard active else { return }
+            if !query.filter.search.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(250)) }
+                catch { return }
+            }
+            await server.refresh(query.scope, filter: query.filter)
         }
-        .refreshable { await server.refresh(scope) }
+        .task(id: active) { if active { await loadTaxonomy() } }
+        .refreshable {
+            async let choices: Void = loadTaxonomy()
+            await server.refresh(query.scope, filter: query.filter)
+            await choices
+        }
         .navigationDestination(for: ServerTask.self) { task in
-            serverDetail(task)
+            serverDetail(task, filter: filter)
         }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -126,19 +179,69 @@ struct TaskList: View {
         }
     }
 
-    private enum DeadlineGroup: String, CaseIterable, Identifiable {
-        case overdue = "期限超過"
-        case today = "今日"
-        case upcoming = "今後"
-        case none = "期限なし"
+    private func loadTaxonomy() async {
+        do {
+            let result = try await ServerTasks.taxonomy()
+            guard !Task.isCancelled else { return }
+            taxonomy = result
+            taxonomyUnavailable = false
+        } catch {
+            if !Task.isCancelled { taxonomyUnavailable = true }
+        }
+    }
+
+    @ViewBuilder
+    private func taxonomyFilters(_ taxonomy: ServerTasks.Taxonomy) -> some View {
+        Picker("カテゴリ", selection: $category) {
+            Text("すべて").tag("")
+            ForEach(taxonomy.categories, id: \.self) { Text($0).tag($0) }
+        }
+        let businesses = Dictionary(grouping: taxonomy.projects, by: \.businessName)
+        Menu {
+            Button("すべての案件") { project = ""; projectTitle = "" }
+            ForEach(businesses.keys.sorted(), id: \.self) { business in
+                Menu(business) {
+                    ForEach(businesses[business] ?? []) { item in
+                        Button(item.title + "（" + item.clientName + "）") {
+                            project = "id:" + item.id
+                            projectTitle = item.title
+                        }
+                    }
+                }
+            }
+            if !taxonomy.legacyProjects.isEmpty {
+                Menu("以前の案件") {
+                    ForEach(taxonomy.legacyProjects, id: \.self) { name in
+                        Button(name) { project = "legacy:" + name; projectTitle = name }
+                    }
+                }
+            }
+        } label: {
+            LabeledContent("事業・案件", value: projectTitle.isEmpty ? "すべて" : projectTitle)
+        }
+    }
+
+    private enum PriorityGroup: String, CaseIterable, Identifiable {
+        case importantAndUrgent = "重要・緊急"
+        case important = "重要・緊急ではない"
+        case urgent = "重要ではない・緊急"
+        case neither = "どちらでもない"
 
         var id: String { rawValue }
 
-        init(task: ServerTask, now: Date) {
-            if task.isOverdue == true { self = .overdue }
-            else if let raw = task.dueDay, let date = JapanTime.day(raw) {
-                self = JapanTime.calendar.isDate(date, inSameDayAs: now) ? .today : .upcoming
-            } else { self = .none }
+        init(task: ServerTask, urgentBefore: Date) {
+            let deadline = task.dueDay.flatMap(JapanTime.day)
+            let urgent = task.isOverdue == true || (deadline.map { $0 < urgentBefore } ?? false)
+            self.init(important: task.important, urgent: urgent)
+        }
+
+        init(important: Bool, urgent: Bool) {
+            switch (important, urgent) {
+            case (true, true): self = .importantAndUrgent
+            case (true, false): self = .important
+            case (false, true): self = .urgent
+            case (false, false): self = .neither
+            }
         }
     }
 
@@ -194,14 +297,15 @@ struct TaskList: View {
         }
     }
 
-    private func serverDetail(_ snapshot: ServerTask) -> some View {
+    private func serverDetail(_ snapshot: ServerTask, filter: ServerTasks.Filter) -> some View {
         let snapshotScope: TaskListScope = snapshot.completed ? .completed : .open
-        let task = server.page(for: snapshotScope).tasks.first { $0.id == snapshot.id } ?? snapshot
+        let task = server.page(for: snapshotScope, filter: filter).tasks.first { $0.id == snapshot.id } ?? snapshot
         return List {
             Section {
                 Text(task.title).font(.title2.weight(.semibold))
                 if task.important { Label("重要", systemImage: "flag.fill").foregroundStyle(.orange) }
                 LabeledContent("状態", value: task.stateLabel)
+                if let category = task.category, !category.isEmpty { LabeledContent("カテゴリ", value: category) }
                 if let owner = task.owner, !owner.isEmpty { LabeledContent("担当", value: owner) }
                 if let day = task.dueDay { LabeledContent("期限", value: day) }
             }
