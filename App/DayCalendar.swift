@@ -20,6 +20,8 @@ struct DayCalendar: View {
     @State private var showTasks = false
     @State private var showConnection = false
     @AppStorage("lifecore.calendar.display-colors") private var colorData = Data()
+    @State private var contentWidth: CGFloat = 0
+    @State private var inspectedEvent: ScheduleItem?
     @State private var displayedEvent: ScheduleItem?
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
@@ -38,6 +40,8 @@ struct DayCalendar: View {
         let start: Date
         let original: ScheduleItem?
     }
+
+    private var usesInspector: Bool { usesTaskColumn && contentWidth >= 820 }
 
     private var usesTaskColumn: Bool {
         UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular && display != .month
@@ -107,7 +111,7 @@ struct DayCalendar: View {
                 }
                 switch display {
                 case .day:
-                    DayTimeline(day: day, items: events, openEvent: { displayedEvent = $0 },
+                    DayTimeline(day: day, items: events, openEvent: inspect,
                                 dropTask: placeDroppedTask, eventColor: eventColor)
                         .id(day)
                         .frame(maxHeight: .infinity)
@@ -115,11 +119,18 @@ struct DayCalendar: View {
                     WeekTimeline(days: weekDays, selected: day,
                                  items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
                                  openDay: { day = $0; display = .day },
-                                 openEvent: { displayedEvent = $0 }, dropTask: placeDroppedTask, eventColor: eventColor)
+                                 openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor)
                         .id(period.start)
                         .frame(maxHeight: .infinity)
                 case .month:
                     monthCalendar
+                }
+                if usesInspector, let inspectedEvent {
+                    Divider()
+                    NavigationStack {
+                        eventDetail(inspectedEvent, close: { self.inspectedEvent = nil }).id(inspectedEvent.id)
+                    }
+                    .frame(width: 245)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -138,7 +149,11 @@ struct DayCalendar: View {
             .padding(.vertical, 8)
             .background(.bar)
         }
-        .tint(.red)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
+        .onChange(of: usesInspector) { _, wide in
+            if !wide { inspectedEvent = nil }
+        }
+        .tint(.blue)
         .environment(\.calendar, JapanTime.calendar)
         .environment(\.timeZone, JapanTime.zone)
         .background(Color(uiColor: .systemBackground))
@@ -192,58 +207,68 @@ struct DayCalendar: View {
         }
         .sheet(item: $displayedEvent) { event in
             NavigationStack {
-                List {
-                    Text(event.title).font(.headline)
-                    if let id = CalendarWorkDrag.taskID(event) {
-                        let task = TaskPlanning.UnscheduledTask(taskId: id, summary: event.title, deadlineDate: nil)
-                        NavigationLink {
-                            SchedulePlacement(task: task, day: event.start, proposedStart: event.start, original: event) { date in
-                                displayedEvent = nil
-                                refreshAfterSave(date)
-                            }
-                        } label: {
-                            VStack(spacing: 9) {
-                                LabeledContent("開始", value: dateAndTime(event.start))
-                                LabeledContent("終了", value: dateAndTime(event.end))
-                            }
-                        }
-                        .accessibilityHint("開始・終了日時を変更")
-                    } else if GoogleCalendarMove.canOffer(event) {
-                        NavigationLink {
-                            GoogleCalendarMove(item: event, start: event.start) { saved in
-                                displayedEvent = nil
-                                refreshAfterSave(saved)
-                            }
-                        } label: {
-                            VStack(spacing: 9) {
-                                LabeledContent("開始", value: dateAndTime(event.start))
-                                LabeledContent("終了", value: dateAndTime(event.end))
-                            }
-                        }
-                    } else {
-                        LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : dateAndTime(event.start))
-                        if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
-                            LabeledContent("終了", value: dateAndTime(event.end))
-                        }
-                    }
-                    Picker("表示色", selection: colorSelection(for: event)) {
-                        ForEach(EventDisplayColor.allCases) { entry in
-                            Label(entry.rawValue, systemImage: "circle.fill")
-                                .foregroundStyle(entry.color)
-                                .tag(entry)
-                        }
-                    }
-                    Text("表示色はこの端末に保存されます。").font(.footnote).foregroundStyle(.secondary)
-                }
-                .navigationTitle("予定")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("閉じる") { displayedEvent = nil }
-                    }
-                }
+                eventDetail(event, close: { displayedEvent = nil })
             }
             .presentationDetents([.medium, .large])
         }
+    }
+
+    private func inspect(_ event: ScheduleItem) {
+        if usesInspector { inspectedEvent = event }
+        else { displayedEvent = event }
+    }
+
+    private func eventDetail(_ event: ScheduleItem, close: @escaping () -> Void) -> some View {
+        List {
+            Text(event.title).font(.headline)
+            if let id = CalendarWorkDrag.taskID(event) {
+                let task = TaskPlanning.UnscheduledTask(taskId: id, summary: event.title, deadlineDate: nil)
+                NavigationLink {
+                    SchedulePlacement(task: task, day: event.start, proposedStart: event.start, original: event) { date in
+                        close()
+                        refreshAfterSave(date)
+                    }
+                } label: {
+                    VStack(spacing: 9) {
+                        LabeledContent("開始", value: dateAndTime(event.start))
+                        LabeledContent("終了", value: dateAndTime(event.end))
+                    }
+                }
+                .accessibilityHint("開始・終了日時を変更")
+            } else if GoogleCalendarMove.canOffer(event) {
+                NavigationLink {
+                    GoogleCalendarMove(item: event, start: event.start) { saved in
+                        close()
+                        refreshAfterSave(saved)
+                    }
+                } label: {
+                    VStack(spacing: 9) {
+                        LabeledContent("開始", value: dateAndTime(event.start))
+                        LabeledContent("終了", value: dateAndTime(event.end))
+                    }
+                }
+            } else {
+                LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : dateAndTime(event.start))
+                if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
+                    LabeledContent("終了", value: dateAndTime(event.end))
+                }
+            }
+            Picker("表示色", selection: colorSelection(for: event)) {
+                ForEach(EventDisplayColor.allCases) { entry in
+                    Label(entry.rawValue, systemImage: "circle.fill")
+                        .foregroundStyle(entry.color)
+                        .tag(entry)
+                }
+            }
+            Text("表示色はこの端末に保存されます。").font(.footnote).foregroundStyle(.secondary)
+        }
+        .navigationTitle("予定")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("閉じる", action: close)
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var taskColumn: some View {
@@ -385,7 +410,7 @@ struct DayCalendar: View {
                     Text("予定はありません").foregroundStyle(.secondary)
                 }
                 ForEach(events) { event in
-                    Button { displayedEvent = event } label: {
+                    Button { inspect(event) } label: {
                         LabeledContent {
                             Text(event.timeLabel)
                         } label: {

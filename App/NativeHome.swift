@@ -9,6 +9,7 @@ enum HomeData {
         let stateLabel: String?
         let signature: String?
         let reasons: [String]?
+        var important: Bool? = nil
         var id: Int { taskId }
     }
 
@@ -99,19 +100,60 @@ struct NativeHome: View {
     @State private var working = false
     @State private var requestIDs: [String: UUID] = [:]
     @State private var confirmFinish = false
+    @State private var showOverdue = false
+    @State private var showCandidates = false
+    @State private var schedule: [ScheduleItem] = []
+    @State private var scheduleUnavailable = false
+    @State private var completion: HomeData.Task?
+    @StateObject private var taskChanges = ServerTaskListModel()
 
     var body: some View {
-        List {
-            Section {
+        GeometryReader { viewport in
+            let wide = viewport.size.width >= 650
+            HStack(alignment: .top, spacing: 0) {
+                homeList(includesSchedule: !wide)
+                if wide {
+                    Divider()
+                    List { scheduleSection }
+                        .listStyle(.insetGrouped)
+                        .frame(width: max(210, viewport.size.width * 0.3))
+                }
+            }
+        }
+        .accessibilityIdentifier("native-home")
+        .navigationTitle("今の行動")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showInbox = true } label: {
+                    Label(inbox.map { "通知 \($0.unread)件" } ?? "通知", systemImage: "bell")
+                }
+                .accessibilityIdentifier("native-home-inbox")
+            }
+            ToolbarItemGroup(placement: .secondaryAction) {
                 Button("タスクを追加", systemImage: "plus.circle", action: addTask)
                 Button("タスク一覧", systemImage: "checklist", action: openTasks)
-                Button("カレンダー", systemImage: "calendar", action: openCalendar)
                 Button("入力する（Web版）", systemImage: "square.and.pencil") { openWeb(.input) }
                 if let snapshot {
                     Button("確認待ち \(snapshot.queueCount)件（Web版）", systemImage: "tray") { openWeb(.review) }
                 }
+                Button("更新", systemImage: "arrow.clockwise") { Task { await refresh() } }
             }
+        }
+        .refreshable { await refresh() }
+        .task(id: active) { if active { await refresh() } }
+        .sheet(isPresented: $showInbox) { inboxSheet }
+        .confirmationDialog("タスクを完了しますか？", isPresented: Binding(
+            get: { completion != nil }, set: { if !$0 { completion = nil } }
+        ), titleVisibility: .visible, presenting: completion) { task in
+            Button("完了にする") { complete(task) }
+        } message: { task in
+            Text(task.title)
+        }
 
+    }
+
+    private func homeList(includesSchedule: Bool) -> some View {
+        List {
             if let snapshot {
                 if let timer = snapshot.timer {
                     Section("計測中の作業") {
@@ -124,29 +166,70 @@ struct NativeHome: View {
                                 Button("再開", systemImage: "play") { updateTimer(timer, .resume) }
                             }
                             Button("計測を終了", systemImage: "stop.circle") { confirmFinish = true }
+                                .confirmationDialog("計測を終了しますか？", isPresented: $confirmFinish) {
+                                    Button("タスクは未完了のまま計測を終了") {
+                                        updateTimer(timer, .finish)
+                                    }
+                                }
                         }
                     }
-                }
-                Section("今取り組めること") {
-                    if snapshot.tasks.isEmpty { Text("今開始できる候補はありません").foregroundStyle(.secondary) }
-                    ForEach(snapshot.tasks) { item in
-                        taskRow(item)
-                        if snapshot.timer == nil, let signature = item.signature, !signature.isEmpty {
-                            Button("計測して始める", systemImage: "play.circle") { start(item) }
-                                .disabled(working || loadError != nil)
+                } else {
+                    Section("今すぐ始める") {
+                        if let first = snapshot.tasks.first {
+                            VStack(alignment: .leading, spacing: 12) {
+                                taskRow(first)
+                                if first.signature?.isEmpty == false {
+                                    Button("作業を始める", systemImage: "play.fill") { start(first) }
+                                        .buttonStyle(.borderedProminent)
+                                        .disabled(working || loadError != nil)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            if snapshot.tasks.count > 1 {
+                                DisclosureGroup("ほかの開始候補", isExpanded: $showCandidates) {
+                                    ForEach(snapshot.tasks.dropFirst()) { candidate in
+                                        taskRow(candidate)
+                                        if candidate.signature?.isEmpty == false {
+                                            Button("作業を始める", systemImage: "play.fill") { start(candidate) }
+                                                .disabled(working || loadError != nil)
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Text("今すぐ始められるタスクはありません").foregroundStyle(.secondary)
                         }
                     }
                 }
                 if let deadlines = snapshot.todayDeadlines50 {
-                    Section("今日が期限") {
+                    Section("今日中に終える") {
                         if deadlines.items.isEmpty { Text("今日が期限のタスクはありません").foregroundStyle(.secondary) }
-                        ForEach(deadlines.items) { taskRow($0) }
+                        ForEach(deadlines.items) { task in
+                            HStack {
+                                Button { completion = task } label: {
+                                    Image(systemName: "square")
+                                        .frame(width: 30, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("完了にする")
+                                .disabled(working)
+                                taskRow(task)
+                            }
+                        }
                     }
                     if !deadlines.overdueItems.isEmpty {
-                        Section("期限超過") { ForEach(deadlines.overdueItems) { taskRow($0) } }
+                        Section {
+                            DisclosureGroup(isExpanded: $showOverdue) {
+                                ForEach(deadlines.overdueItems) { taskRow($0) }
+                            } label: {
+                                Label("期限超過 \(deadlines.overdueItems.count)件", systemImage: "clock")
+                                    .foregroundStyle(.orange)
+                            }
+                        }
                     }
                 }
             }
+            if includesSchedule { scheduleSection }
             if loading || working { ProgressView(working ? "保存中" : "読み込み中") }
             if let loadError {
                 Section {
@@ -157,39 +240,54 @@ struct NativeHome: View {
             if let actionError { Section { Text(actionError).foregroundStyle(.red) } }
         }
         .listStyle(.insetGrouped)
-        .accessibilityIdentifier("native-home")
-        .navigationTitle("今の行動")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { showInbox = true } label: {
-                    Label(inbox.map { "通知 \($0.unread)件" } ?? "通知", systemImage: "bell")
+    }
+
+    private var scheduleSection: some View {
+        Section("今日の予定") {
+            ForEach(schedule.prefix(5)) { item in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(item.timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(item.title).font(.subheadline)
                 }
-                .accessibilityIdentifier("native-home-inbox")
             }
-            ToolbarItem(placement: .secondaryAction) {
-                Button("更新", systemImage: "arrow.clockwise") { Task { await refresh() } }
+            if scheduleUnavailable {
+                Text("取得できなかった予定があります").font(.footnote).foregroundStyle(.secondary)
+            } else if schedule.isEmpty {
+                Text("予定はありません").foregroundStyle(.secondary)
             }
+            Button("カレンダーを開く", systemImage: "calendar", action: openCalendar)
         }
-        .refreshable { await refresh() }
-        .task(id: active) { if active { await refresh() } }
-        .sheet(isPresented: $showInbox) { inboxSheet }
-        .confirmationDialog("計測を終了しますか？", isPresented: $confirmFinish) {
-            Button("タスクは未完了のまま計測を終了") {
-                if let timer = snapshot?.timer { updateTimer(timer, .finish) }
+    }
+
+    private func complete(_ task: HomeData.Task) {
+        guard !working else { return }
+        working = true
+        actionError = nil
+        Task {
+            defer { working = false }
+            do {
+                let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(task.id)")
+                guard current.id == task.id, current.workRevision != nil else { throw ServerTasks.Failure.invalidResponse }
+                try await taskChanges.complete(current)
+            } catch {
+                actionError = error.localizedDescription
             }
+            await refreshSnapshot()
         }
     }
 
     private func taskRow(_ task: HomeData.Task) -> some View {
         Button { openTask(task.id) } label: {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(task.title).foregroundStyle(.primary)
-                    if let note = task.dueClock ?? task.dueDay ?? task.stateLabel {
-                        Text(note).font(.caption).foregroundStyle(.secondary)
-                    }
+                Text(task.title).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if task.important == true {
+                    Text("重要").font(.caption.weight(.semibold)).foregroundStyle(.orange)
                 }
-                Spacer()
+                Spacer(minLength: 6)
+                Text(task.dueClock ?? task.dueDay ?? "時刻なし")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
             .contentShape(Rectangle())
@@ -250,8 +348,22 @@ struct NativeHome: View {
 
     private func refresh() async {
         async let notices: Void = refreshInbox()
+        async let agenda: Void = refreshSchedule()
         await refreshSnapshot()
-        await notices
+        _ = await (notices, agenda)
+    }
+
+    private func refreshSchedule() async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_NATIVE_HOME_FIXTURE"] == "1" { return }
+        #endif
+        let now = Date()
+        async let google = try? CalendarConnection.fetch(token: CalendarToken.read(), now: now)
+        async let local = try? TaskPlanning.day(now)
+        let (events, feed) = await (google, local)
+        guard !Task.isCancelled else { return }
+        schedule = ScheduleItem.today((events ?? []) + (feed?.items.compactMap(\.item) ?? []), on: now)
+        scheduleUnavailable = events == nil || feed == nil
     }
 
     private func refreshSnapshot() async {
