@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct WeekTimeline: View {
     let days: [Date]
@@ -171,15 +172,13 @@ struct WeekTimeline: View {
             }
             .padding(.leading, gutter)
         }
-        .dropDestination(for: String.self) { values, point in
-            guard values.count == 1, point.x >= gutter, point.x < gutter + gridWidth
-            else { return false }
+        .contentShape(Rectangle())
+        .onDrop(of: [UTType.text], delegate: CalendarTaskDrop { point in
+            guard point.x >= gutter, point.x < gutter + gridWidth else { return nil }
             let index = Int((point.x - gutter) / width)
-            guard columns.indices.contains(index),
-                  let date = CalendarWorkDrag.date(day: columns[index].day, y: point.y, hourHeight: hourHeight)
-            else { return false }
-            return dropTask(values[0], date)
-        }
+            guard columns.indices.contains(index) else { return nil }
+            return CalendarWorkDrag.date(day: columns[index].day, y: point.y, hourHeight: hourHeight)
+        } place: { value, date in dropTask(value, date) })
         .padding(.top, 6)
     }
 }

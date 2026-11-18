@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DayCalendar: View {
     private enum Display: String, CaseIterable {
@@ -296,7 +297,10 @@ struct DayCalendar: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .draggable("lifecore-calendar-new:\(task.id)")
+                    .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
+                    .onDrag {
+                        NSItemProvider(object: "lifecore-calendar-new:\(task.id)" as NSString)
+                    }
                 }
             }
             .listStyle(.plain)
@@ -452,7 +456,9 @@ struct DayCalendar: View {
                              start: start.addingTimeInterval(10 * 3600 + 900),
                              end: start.addingTimeInterval(11 * 3600), allDay: false)
             ]
-            localFeed = nil
+            localFeed = .init(items: [], unscheduled: [
+                .init(taskId: 424242, summary: "配置を確認するタスク", deadlineDate: nil)
+            ], unscheduledCount: 1)
             googleError = nil
             localError = nil
             loading = false
@@ -660,6 +666,7 @@ struct SchedulePlacement: View {
             if saving { ProgressView("保存中") }
             else if detail == nil, error == nil { ProgressView("タスクを取得中") }
             Button(original == nil ? "予定に入れる" : "変更を保存") { Task { await save() } }
+                .accessibilityIdentifier("calendar-placement-save")
                 .disabled(saving || detail.map { canSave($0) } != true || end <= start)
         }
         .navigationTitle("作業予定")
@@ -687,6 +694,13 @@ struct SchedulePlacement: View {
     }
 
     private func loadAvailability(_ day: Date) async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
+            availabilityDay = day
+            availability = []
+            return
+        }
+        #endif
         availability = nil
         availabilityFailed = false
         availabilityDay = day

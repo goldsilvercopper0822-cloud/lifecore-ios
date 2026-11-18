@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum DayTimelineLayout {
     struct Event: Identifiable {
@@ -141,12 +142,13 @@ struct DayTimeline: View {
                 }
                 .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
             }
-            .dropDestination(for: String.self) { values, point in
-                guard values.count == 1, point.x >= gutter + 8,
+            .contentShape(Rectangle())
+            .onDrop(of: [UTType.text], delegate: CalendarTaskDrop { point in
+                guard point.x >= gutter + 8,
                       let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight)
-                else { return false }
-                return dropTask(values[0], date)
-            }
+                else { return nil }
+                return date
+            } place: { value, date in dropTask(value, date) })
             .padding(.top, 6)
             .padding(.trailing, 8)
         }
@@ -215,5 +217,31 @@ struct CalendarWorkDrag: ViewModifier {
         guard y >= 0, y < 24 * hourHeight else { return nil }
         let minute = Int(y / hourHeight * 4) * 15
         return JapanTime.calendar.startOfDay(for: day).addingTimeInterval(Double(minute * 60))
+    }
+}
+
+struct CalendarTaskDrop: DropDelegate {
+    let dateAt: (CGPoint) -> Date?
+    let place: (String, Date) -> Bool
+
+    func validateDrop(info: DropInfo) -> Bool {
+        dateAt(info.location) != nil && info.hasItemsConforming(to: [UTType.text])
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: dateAt(info.location) == nil ? .cancel : .copy)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard let date = dateAt(info.location),
+              let provider = info.itemProviders(for: [UTType.text]).first,
+              provider.canLoadObject(ofClass: NSString.self) else { return false }
+        provider.loadObject(ofClass: NSString.self) { value, _ in
+            guard let value = value as? String else { return }
+            Task { @MainActor in
+                _ = place(value, date)
+            }
+        }
+        return true
     }
 }

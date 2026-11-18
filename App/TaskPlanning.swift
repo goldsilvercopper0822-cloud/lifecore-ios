@@ -131,6 +131,12 @@ enum TaskPlanning {
     }
 
     static func detail(_ id: Int) async throws -> Detail {
+        #if DEBUG
+        if id == 424242, ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
+            return .init(id: id, approved: true, effectiveWorkState: "not_started", scheduleMode: "unscheduled",
+                         scheduleRevision: 0, scheduleAt: nil, scheduleEndAt: nil)
+        }
+        #endif
         let result: Detail = try await ServerTasks.send(path: "/api/tasks/\(id)")
         guard result.id == id else { throw ServerTasks.Failure.invalidResponse }
         return result

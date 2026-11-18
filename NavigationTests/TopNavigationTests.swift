@@ -3,6 +3,37 @@ import UIKit
 
 final class TopNavigationTests: XCTestCase {
     @MainActor
+    func testDragUnscheduledTaskIntoCalendar() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("iPad task column") }
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
+        app.launch()
+        app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch.buttons["カレンダー"].tap()
+        let source = app.buttons["calendar-unscheduled-424242"]
+        XCTAssertTrue(source.waitForExistence(timeout: 10))
+        source.tap()
+        XCTAssertTrue(app.navigationBars["作業予定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["calendar-placement-save"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["calendar-placement-save"].isEnabled)
+        app.buttons["閉じる"].tap()
+        for mode in ["日", "週"] {
+            app.segmentedControls.containing(.button, identifier: "週").firstMatch.buttons[mode].tap()
+            let targetID = mode == "日" ? "calendar-event-layout-wide" : "week-event-week-first"
+            let target = app.buttons[targetID]
+            XCTAssertTrue(target.waitForExistence(timeout: 10))
+            source.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+            XCTAssertTrue(app.navigationBars["作業予定"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["calendar-placement-save"].isEnabled)
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = "Dropped task " + mode
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            app.buttons["閉じる"].tap()
+        }
+    }
+
+    @MainActor
     func testBoardShowsCardsInHorizontalColumns() {
         continueAfterFailure = false
         let app = XCUIApplication()
