@@ -156,13 +156,6 @@ struct TaskList: View {
                     Text("タスクを左にスワイプすると、LIFECOREに保存できます。共有画像は端末に残ります。")
                 }
             }
-            if scope == .open {
-                Section {
-                    Button("通知を許可", systemImage: "bell") { Task { await model.authorize() } }
-                } footer: {
-                    Text(model.notificationStatus)
-                }
-            }
         }
         .refreshable {
             async let choices: Void = loadTaxonomy()
@@ -507,14 +500,14 @@ struct TaskDetail: View {
                     if let end = task.focusUntil {
                         Section {
                             TimelineView(.periodic(from: .now, by: 1)) { context in
-                                FocusReadout(title: task.title, remaining: max(0, Int(ceil(end.timeIntervalSince(context.date)))))
+                                FocusReadout(title: task.title, elapsed: max(0, Int(context.date.timeIntervalSince(end.addingTimeInterval(-1500)))))
                             }
                         }
                     }
                     if task.phase != .completed {
                         Section {
                             if task.phase == .open {
-                                Button("着手する（25分）", systemImage: "play.fill") {
+                                Button("着手する", systemImage: "play.fill") {
                                     model.applyTaskCommand(.start, id: task.id)
                                 }
                             }

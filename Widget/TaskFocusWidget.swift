@@ -14,7 +14,7 @@ struct TaskFocusWidget: Widget {
                 Spacer()
                 clock(context.state)
                 if let sessionID = context.attributes.sessionID, let revision = context.state.revision {
-                    let paused = context.state.pausedRemaining != nil
+                    let paused = context.state.pausedElapsed != nil || context.state.pausedRemaining != nil
                     Button(intent: ChangeFocusTimer(sessionID: sessionID, resume: paused, revision: revision)) {
                         Image(systemName: paused ? "play.fill" : "pause.fill")
                     }
@@ -48,13 +48,13 @@ struct TaskFocusWidget: Widget {
 
     private func clock(_ state: FocusActivity.ContentState) -> some View {
         Group {
-            if let remaining = state.pausedRemaining {
-                Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
+            if let elapsed = state.pausedElapsed ?? state.pausedRemaining.map({ max(0, 1500 - $0) }) {
+                Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
             } else {
-                Text(timerInterval: state.startedAt...state.endsAt, countsDown: true)
+                Text(state.startedAt, style: .timer)
             }
         }
             .monospacedDigit()
-            .accessibilityLabel("残り時間")
+            .accessibilityLabel("経過時間")
     }
 }

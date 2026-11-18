@@ -98,7 +98,6 @@ struct NativeHome: View {
     @State private var actionError: String?
     @State private var showInbox = false
     @ObservedObject private var pushRoute = NotificationRouter.sharedRoute
-    @State private var showPushSettings = false
     @State private var working = false
     @State private var requestIDs: [String: UUID] = [:]
     @State private var confirmFinish = false
@@ -318,11 +317,6 @@ struct NativeHome: View {
     private var inboxSheet: some View {
         NavigationStack {
             List {
-                Section {
-                    Button("iPhoneの通知設定", systemImage: "bell.badge") {
-                        showPushSettings = true
-                    }
-                }
                 if let inbox {
                     if inbox.items.isEmpty { Text("通知はありません").foregroundStyle(.secondary) }
                     ForEach(inbox.items) { notice in
@@ -351,7 +345,6 @@ struct NativeHome: View {
             .refreshable { await refreshInbox() }
             .task { await refreshInbox() }
         }
-        .sheet(isPresented: $showPushSettings) { NativePushSettings() }
     }
 
     private func noticeRow(_ notice: HomeData.Inbox.Notice) -> some View {

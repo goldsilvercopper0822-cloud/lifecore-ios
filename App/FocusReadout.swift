@@ -2,22 +2,20 @@ import SwiftUI
 
 struct FocusReadout: View {
     let title: String
-    let remaining: Int
+    let elapsed: Int
 
     private var clock: String {
-        String(format: "%02d:%02d", remaining / 60, remaining % 60)
+        String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("ポモドーロ", systemImage: "timer")
+            Label("作業時間", systemImage: "timer")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Text(clock)
                 .font(.system(.largeTitle, design: .monospaced).weight(.semibold))
-                .accessibilityLabel("残り\(remaining / 60)分\(remaining % 60)秒")
-            ProgressView(value: Double(remaining), total: 1500)
-                .accessibilityHidden(true)
+                .accessibilityLabel("経過\(elapsed / 60)分\(elapsed % 60)秒")
             Text(title).font(.subheadline).lineLimit(2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -35,8 +33,7 @@ struct HomeFocusBoard: View {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let liveSeconds = timer.status == "running"
                     ? max(0, Int(context.date.timeIntervalSince(receivedAt))) : 0
-                let remaining = max(0, 1500 - max(0, timer.workSeconds) - liveSeconds)
-                FocusReadout(title: timer.taskTitle, remaining: remaining)
+                FocusReadout(title: timer.taskTitle, elapsed: max(0, timer.workSeconds) + liveSeconds)
             }
         }
         .buttonStyle(.plain)

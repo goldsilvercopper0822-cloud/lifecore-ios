@@ -49,7 +49,13 @@ struct LIFECOREWatchApp: App {
                 if let focus = snapshot.focus {
                     Section("ポモドーロ") {
                         VStack(alignment: .leading, spacing: 4) {
-                            if let start = focus.runningSince, focus.remaining > 0 {
+                            if let elapsed = focus.elapsed {
+                                if let start = focus.runningSince {
+                                    Text(start.addingTimeInterval(-Double(elapsed)), style: .timer)
+                                } else {
+                                    Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                                }
+                            } else if let start = focus.runningSince, focus.remaining > 0 {
                                 Text(timerInterval: start...start.addingTimeInterval(Double(focus.remaining)), countsDown: true)
                             } else {
                                 Text(String(format: "%02d:%02d", focus.remaining / 60, focus.remaining % 60))

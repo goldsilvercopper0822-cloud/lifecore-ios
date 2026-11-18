@@ -39,12 +39,17 @@ struct LIFECOREApp: App {
     @State private var showSchedule = false
     @State private var showSidebar = true
     @State private var showMenu = false
+    @State private var showNotificationSettings = false
+    @State private var openNotificationSettingsAfterMenu = false
     @State private var availableWidth: CGFloat = 0
     @State private var mainWeb: LIFECOREWebDestination?
     @State private var mainWebPage: MainWebPage?
     @State private var requestedTask: ServerTask?
     @State private var requestedNewTask = false
     @State private var loadingTaskID: Int?
+    @AppStorage("serverFocusTaskID") private var focusTaskID = 0
+    @AppStorage("serverFocusEnd") private var focusReference = 0.0
+    @AppStorage("serverFocusTitle") private var focusTitle = ""
 
     init() {
         LIFECOREShortcuts.updateAppShortcutParameters()
@@ -96,6 +101,35 @@ struct LIFECOREApp: App {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if focusTaskID > 0, focusReference > 0 {
+                    HStack(spacing: 12) {
+                        Button { openServerTask(focusTaskID) } label: {
+                            HStack {
+                                TimelineView(.periodic(from: .now, by: 1)) { context in
+                                    let start = Date(timeIntervalSince1970: focusReference - 1500)
+                                    let seconds = max(0, Int(context.date.timeIntervalSince(start)))
+                                    Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
+                                        .font(.caption.monospacedDigit().weight(.semibold))
+                                        .frame(width: 62, height: 44)
+                                        .background(.blue.opacity(0.14), in: Capsule())
+                                }
+                                Text(focusTitle.isEmpty ? "作業中のタスク" : focusTitle).lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        Button {
+                            focusTaskID = 0
+                            focusReference = 0
+                            model.publishDetailFocus()
+                        } label: {
+                            Image(systemName: "stop.circle").frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("端末の計測を終了")
+                    }
+                    .padding(.horizontal, 12)
+                    .background(.bar)
+                }
                 HStack {
                     dockButton("LIFECORE", icon: "house.fill", selected: service == .main && tab == .home && mainWeb == nil) {
                         service = .main
@@ -136,7 +170,11 @@ struct LIFECOREApp: App {
                         }
                 }
             }
-            .sheet(isPresented: $showMenu) {
+            .sheet(isPresented: $showMenu, onDismiss: {
+                guard openNotificationSettingsAfterMenu else { return }
+                openNotificationSettingsAfterMenu = false
+                showNotificationSettings = true
+            }) {
                 NavigationStack {
                     appMenu
                         .navigationTitle("メニュー")
@@ -147,6 +185,7 @@ struct LIFECOREApp: App {
                         }
                 }
             }
+            .sheet(isPresented: $showNotificationSettings) { NativePushSettings() }
             .tint(.blue)
             .environment(\.locale, Locale(identifier: "ja_JP"))
             .environment(\.timeZone, JapanTime.zone)
@@ -239,7 +278,16 @@ struct LIFECOREApp: App {
                 mainWeb = nil
                 tab = section
             }
-        }, selectedWeb: mainWeb == nil ? nil : mainWebPage, openWeb: openWebPage)
+        } + [
+            .init(title: "通知設定", icon: "bell.badge", selected: false) {
+                if showMenu {
+                    openNotificationSettingsAfterMenu = true
+                    showMenu = false
+                } else {
+                    showNotificationSettings = true
+                }
+            }
+        ], selectedWeb: mainWeb == nil ? nil : mainWebPage, openWeb: openWebPage)
     }
 
     private func webScreen(_ entry: LIFECOREService) -> some View {

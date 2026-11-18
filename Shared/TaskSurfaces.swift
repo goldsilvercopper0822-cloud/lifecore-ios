@@ -19,6 +19,7 @@ struct FocusActivity: ActivityAttributes {
         let endsAt: Date
         var pausedRemaining: Int? = nil
         var revision: Int? = nil
+        var pausedElapsed: Int? = nil
     }
 
     let taskID: UUID

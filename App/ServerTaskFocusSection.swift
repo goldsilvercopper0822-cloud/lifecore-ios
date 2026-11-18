@@ -12,12 +12,12 @@ struct ServerTaskFocusSection: View {
         Section {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let end = Date(timeIntervalSince1970: focusEnd)
-                if focusID == task.id, end > context.date {
-                    FocusReadout(title: task.title, remaining: Int(ceil(end.timeIntervalSince(context.date))))
+                if focusID == task.id, focusEnd > 0 {
+                    FocusReadout(title: task.title, elapsed: max(0, Int(context.date.timeIntervalSince(end.addingTimeInterval(-1500)))))
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
-                        FocusReadout(title: task.title, remaining: 25 * 60)
-                        Button("着手する（25分）", systemImage: "play.fill") {
+                        FocusReadout(title: task.title, elapsed: 0)
+                        Button("着手する", systemImage: "play.fill") {
                             busy = true
                             Task { await start() }
                         }
@@ -47,9 +47,10 @@ struct ServerTaskFocusSection: View {
                 ))
             }
             focusID = task.id
+            UserDefaults.standard.set(current.title, forKey: "serverFocusTitle")
             let end = Date.now.addingTimeInterval(25 * 60)
             focusEnd = end.timeIntervalSince1970
-            AppModel.shared.publishDetailFocus(title: current.title, end: end)
+            AppModel.shared.publishDetailFocus()
             await didStart()
         } catch {
             self.error = error.localizedDescription

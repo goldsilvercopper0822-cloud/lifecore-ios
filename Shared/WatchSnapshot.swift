@@ -16,6 +16,7 @@ struct WatchSnapshot: Codable, Equatable {
         let title: String
         let remaining: Int
         let runningSince: Date?
+        var elapsed: Int? = nil
     }
 
     static let contextKey = "lifecoreWatchSnapshotV1"

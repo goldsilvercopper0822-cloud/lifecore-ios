@@ -23,7 +23,6 @@ final class AppModel: ObservableObject {
     private var scheduling = false
     private var testInProgress = false
     private var watchServerFocus: WatchSnapshot.Focus?
-    private var watchDetailFocus: WatchSnapshot.Focus?
 
     init() {
         #if DEBUG
@@ -63,23 +62,27 @@ final class AppModel: ObservableObject {
 
     func syncWatch() {
         let now = Date.now
-        let local = tasks.first { $0.phase == .started && ($0.focusUntil ?? .distantPast) > now }
+        let local = tasks.first { $0.phase == .started && $0.focusUntil != nil }
         let localFocus = local.flatMap { task in
             task.focusUntil.map {
-                WatchSnapshot.Focus(title: task.title, remaining: Int(ceil($0.timeIntervalSince(now))), runningSince: now)
+                WatchSnapshot.Focus(title: task.title, remaining: 0,
+                                    runningSince: $0.addingTimeInterval(-1500), elapsed: 0)
             }
         }
-        let detailFocus = watchDetailFocus.flatMap { focus in
-            (focus.runningSince ?? now).addingTimeInterval(Double(focus.remaining)) > now ? focus : nil
-        }
+        let defaults = UserDefaults.standard
+        let reference = defaults.double(forKey: "serverFocusEnd")
+        let detailFocus = defaults.integer(forKey: "serverFocusTaskID") > 0 && reference > 0
+            ? WatchSnapshot.Focus(title: defaults.string(forKey: "serverFocusTitle") ?? "作業中のタスク",
+                                  remaining: 0, runningSince: Date(timeIntervalSince1970: reference - 1500), elapsed: 0)
+            : nil
         watchSync.publish(schedule: schedule, fetchedAt: connected ? calendarFetchedAt : nil, tasks: tasks,
                           focus: watchServerFocus ?? detailFocus ?? localFocus)
     }
 
     func updateWatchFocus(_ timer: HomeData.Timer?) {
         watchServerFocus = timer.map {
-            WatchSnapshot.Focus(title: $0.taskTitle, remaining: max(0, 1500 - max(0, $0.workSeconds)),
-                                runningSince: $0.status == "running" ? .now : nil)
+            WatchSnapshot.Focus(title: $0.taskTitle, remaining: 0,
+                                runningSince: $0.status == "running" ? .now : nil, elapsed: max(0, $0.workSeconds))
         }
         syncWatch()
         syncServerFocusActivity(timer)
@@ -94,10 +97,11 @@ final class AppModel: ObservableObject {
         guard let timer, ["running", "paused", "break"].contains(timer.status),
               ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let now = Date.now
-        let remaining = max(0, 1500 - max(0, timer.workSeconds))
-        let state = FocusActivity.ContentState(startedAt: now, endsAt: now.addingTimeInterval(Double(remaining)),
-                                               pausedRemaining: timer.status == "running" ? nil : remaining,
-                                               revision: timer.revision)
+        let elapsed = max(0, timer.workSeconds)
+        let start = now.addingTimeInterval(-Double(elapsed))
+        let state = FocusActivity.ContentState(startedAt: start, endsAt: now,
+                                               revision: timer.revision,
+                                               pausedElapsed: timer.status == "running" ? nil : elapsed)
         let content = ActivityContent(state: state, staleDate: nil)
         if let current {
             Task { await current.update(content) }
@@ -110,11 +114,9 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func publishDetailFocus(title: String, end: Date) {
-        let now = Date.now
-        watchDetailFocus = .init(title: title, remaining: max(0, Int(ceil(end.timeIntervalSince(now)))),
-                                 runningSince: now)
+    func publishDetailFocus() {
         syncWatch()
+        syncFocusActivity()
     }
 
     func save(_ task: TaskItem) {
@@ -181,9 +183,11 @@ final class AppModel: ObservableObject {
     }
 
     func syncFocusActivity(now: Date = .now) {
-        let current = tasks.first { $0.phase == .started && ($0.focusUntil ?? .distantPast) > now }
+        syncDetailActivity()
+        let current = tasks.first { $0.phase == .started && $0.focusUntil != nil }
         for activity in Activity<FocusActivity>.activities
-        where activity.attributes.sessionID == nil && activity.attributes.taskID != current?.id {
+        where activity.attributes.sessionID == nil && activity.attributes.serverTaskID == nil &&
+              activity.attributes.taskID != current?.id {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
         guard let current, let start = current.startedAt, let end = current.focusUntil,
@@ -192,10 +196,31 @@ final class AppModel: ObservableObject {
         let state = FocusActivity.ContentState(startedAt: start, endsAt: end)
         do {
             _ = try Activity.request(attributes: FocusActivity(taskID: current.id, title: current.title),
-                                     content: ActivityContent(state: state, staleDate: end), pushType: nil)
+                                     content: ActivityContent(state: state, staleDate: nil), pushType: nil)
         } catch {
             // The countdown remains saved even if iOS cannot present a Live Activity in this context.
         }
+    }
+
+    private func syncDetailActivity() {
+        let defaults = UserDefaults.standard
+        let id = defaults.integer(forKey: "serverFocusTaskID")
+        let reference = defaults.double(forKey: "serverFocusEnd")
+        let activities = Activity<FocusActivity>.activities.filter {
+            $0.attributes.serverTaskID != nil && $0.attributes.sessionID == nil
+        }
+        let start = Date(timeIntervalSince1970: reference - 1500)
+        let existing = activities.first { $0.attributes.serverTaskID == id && $0.content.state.startedAt == start }
+        for activity in activities where activity.id != existing?.id {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+        guard id > 0, reference > 0, existing == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let title = defaults.string(forKey: "serverFocusTitle") ?? "作業中のタスク"
+        let state = FocusActivity.ContentState(startedAt: start, endsAt: start)
+        _ = try? Activity.request(
+            attributes: FocusActivity(taskID: UUID(), title: title, serverTaskID: id),
+            content: ActivityContent(state: state, staleDate: nil), pushType: nil
+        )
     }
 
     func authorize() async {
