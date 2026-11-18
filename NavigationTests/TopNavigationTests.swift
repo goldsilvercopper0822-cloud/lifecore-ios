@@ -3,6 +3,33 @@ import UIKit
 
 final class TopNavigationTests: XCTestCase {
     @MainActor
+    func testBoardShowsCardsInHorizontalColumns() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_BOARD_FIXTURE"] = "1"
+        app.launch()
+        let picker = app.segmentedControls.containing(.button, identifier: "ボード").firstMatch
+        XCTAssertTrue(picker.buttons["ボード"].waitForExistence(timeout: 10))
+        picker.buttons["ボード"].tap()
+        let columns = app.scrollViews["native-board-columns"]
+        XCTAssertTrue(columns.waitForExistence(timeout: 5))
+        let first = app.descendants(matching: .any).matching(identifier: "board-task-1").firstMatch
+        let second = app.descendants(matching: .any).matching(identifier: "board-task-2").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(second.exists)
+        XCTAssertLessThan(first.frame.maxX, second.frame.minX)
+        XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 2)
+        XCTAssertGreaterThan(first.frame.height, 30)
+        columns.swipeLeft()
+        let last = app.descendants(matching: .any).matching(identifier: "board-task-4").firstMatch
+        XCTAssertTrue(last.isHittable)
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "Horizontal board with task cards"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    @MainActor
     func testMainHomeAndNotificationsOpenWithoutWebView() {
         continueAfterFailure = false
         let app = XCUIApplication()

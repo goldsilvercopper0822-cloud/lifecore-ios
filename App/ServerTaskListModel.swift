@@ -55,6 +55,20 @@ final class ServerTaskListModel: ObservableObject {
     }
 
     private func load(_ scope: TaskListScope, offset: Int, filter: ServerTasks.Filter) async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_BOARD_FIXTURE"] == "1" {
+            let tasks = ServerWorkState.allCases.filter { $0 != .completed }.enumerated().map { index, state in
+                ServerTask(id: index + 1, title: "ボードの確認タスク", priority: nil, owner: nil,
+                           effectiveWorkState: state.rawValue, dueDay: nil, deadlineLabel: nil,
+                           isOverdue: nil, description: nil, workRevision: nil, category: nil)
+            }
+            var page = TaskPage(tasks: tasks)
+            page.hasLoaded = true
+            page.filter = filter
+            pages[scope] = page
+            return
+        }
+        #endif
         let requestID = UUID()
         var current = page(for: scope, filter: filter)
         current.filter = filter

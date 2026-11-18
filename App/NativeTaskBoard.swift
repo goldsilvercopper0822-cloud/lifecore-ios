@@ -17,12 +17,18 @@ struct NativeTaskBoard: View {
             if page.loading && page.tasks.isEmpty {
                 ProgressView("LIFECOREから取得中")
             }
-            ScrollView(.horizontal) {
+            GeometryReader { viewport in
+                let width = max(220, (viewport.size.width - 60) / 4)
+                ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(ServerWorkState.allCases.filter { $0 != .completed }) { state in
                         let tasks = page.tasks.filter { $0.workState == state }
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(state.title).font(.headline).accessibilityAddTraits(.isHeader)
+                            HStack {
+                                Text(state.title).font(.headline).accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                Text(String(tasks.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 8) {
                                     if tasks.isEmpty && !page.loading && page.message == nil {
@@ -36,14 +42,15 @@ struct NativeTaskBoard: View {
                             }
                         }
                         .padding(12)
-                        .frame(width: 234)
-                        .frame(maxHeight: .infinity)
+                        .frame(width: width, height: max(1, viewport.size.height))
                         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                     }
                 }
                 .padding(.horizontal, 12)
             }
-            .accessibilityIdentifier("native-board-columns")
+                .accessibilityIdentifier("native-board-columns")
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if page.nextOffset != nil {
                 Button("さらに表示") { Task { await server.loadMore(.open) } }
                     .disabled(page.loading)
@@ -102,6 +109,7 @@ struct NativeTaskBoard: View {
         }
         .padding(10)
         .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityIdentifier("board-task-\(task.id)")
     }
 }
 
