@@ -22,6 +22,8 @@ final class AppModel: ObservableObject {
     private var reminderRevision = 0
     private var scheduling = false
     private var testInProgress = false
+    private var watchServerFocus: WatchSnapshot.Focus?
+    private var watchDetailFocus: WatchSnapshot.Focus?
 
     init() {
         #if DEBUG
@@ -45,6 +47,7 @@ final class AppModel: ObservableObject {
             }
             return applyTaskCommand(action.command, id: action.id)
         }
+        watchSync.handleRefresh = { [weak self] in self?.syncWatch() }
         refreshCaptures()
         syncWatch()
     }
@@ -59,7 +62,59 @@ final class AppModel: ObservableObject {
     }
 
     func syncWatch() {
-        watchSync.publish(schedule: schedule, fetchedAt: connected ? calendarFetchedAt : nil, tasks: tasks)
+        let now = Date.now
+        let local = tasks.first { $0.phase == .started && ($0.focusUntil ?? .distantPast) > now }
+        let localFocus = local.flatMap { task in
+            task.focusUntil.map {
+                WatchSnapshot.Focus(title: task.title, remaining: Int(ceil($0.timeIntervalSince(now))), runningSince: now)
+            }
+        }
+        let detailFocus = watchDetailFocus.flatMap { focus in
+            (focus.runningSince ?? now).addingTimeInterval(Double(focus.remaining)) > now ? focus : nil
+        }
+        watchSync.publish(schedule: schedule, fetchedAt: connected ? calendarFetchedAt : nil, tasks: tasks,
+                          focus: watchServerFocus ?? detailFocus ?? localFocus)
+    }
+
+    func updateWatchFocus(_ timer: HomeData.Timer?) {
+        watchServerFocus = timer.map {
+            WatchSnapshot.Focus(title: $0.taskTitle, remaining: max(0, 1500 - max(0, $0.workSeconds)),
+                                runningSince: $0.status == "running" ? .now : nil)
+        }
+        syncWatch()
+        syncServerFocusActivity(timer)
+    }
+
+    private func syncServerFocusActivity(_ timer: HomeData.Timer?) {
+        let activities = Activity<FocusActivity>.activities.filter { $0.attributes.sessionID != nil }
+        let current = activities.first { $0.attributes.sessionID == timer?.id }
+        for activity in activities where activity.id != current?.id {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+        guard let timer, ["running", "paused", "break"].contains(timer.status),
+              ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let now = Date.now
+        let remaining = max(0, 1500 - max(0, timer.workSeconds))
+        let state = FocusActivity.ContentState(startedAt: now, endsAt: now.addingTimeInterval(Double(remaining)),
+                                               pausedRemaining: timer.status == "running" ? nil : remaining,
+                                               revision: timer.revision)
+        let content = ActivityContent(state: state, staleDate: nil)
+        if let current {
+            Task { await current.update(content) }
+        } else {
+            _ = try? Activity.request(
+                attributes: FocusActivity(taskID: UUID(), title: timer.taskTitle,
+                                          serverTaskID: timer.taskId, sessionID: timer.id),
+                content: content, pushType: nil
+            )
+        }
+    }
+
+    func publishDetailFocus(title: String, end: Date) {
+        let now = Date.now
+        watchDetailFocus = .init(title: title, remaining: max(0, Int(ceil(end.timeIntervalSince(now)))),
+                                 runningSince: now)
+        syncWatch()
     }
 
     func save(_ task: TaskItem) {
@@ -127,7 +182,8 @@ final class AppModel: ObservableObject {
 
     func syncFocusActivity(now: Date = .now) {
         let current = tasks.first { $0.phase == .started && ($0.focusUntil ?? .distantPast) > now }
-        for activity in Activity<FocusActivity>.activities where activity.attributes.taskID != current?.id {
+        for activity in Activity<FocusActivity>.activities
+        where activity.attributes.sessionID == nil && activity.attributes.taskID != current?.id {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
         guard let current, let start = current.startedAt, let end = current.focusUntil,

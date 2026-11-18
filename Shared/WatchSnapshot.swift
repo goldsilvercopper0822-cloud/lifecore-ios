@@ -12,7 +12,14 @@ struct WatchTask: Codable, Equatable, Identifiable {
 }
 
 struct WatchSnapshot: Codable, Equatable {
+    struct Focus: Codable, Equatable {
+        let title: String
+        let remaining: Int
+        let runningSince: Date?
+    }
+
     static let contextKey = "lifecoreWatchSnapshotV1"
+    static let requestKey = "lifecoreRequestWatchSnapshot"
     static let calendarTimestampKey = "calendar-fetched-at-for-watch"
     static let widgetKind = "LIFECORE.WatchNextEvent"
 
@@ -20,6 +27,7 @@ struct WatchSnapshot: Codable, Equatable {
     let calendarFetchedAt: Date?
     let tasks: [WatchTask]
     let syncedAt: Date
+    var focus: Focus? = nil
 
     var calendarExpiry: Date? {
         calendarFetchedAt.flatMap {

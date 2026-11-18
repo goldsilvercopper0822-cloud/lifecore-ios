@@ -37,6 +37,12 @@ struct SavedTaskEditor: View {
             fieldRow(.deadline, "期限", value: deadlineLabel) {
                 Toggle("期限を設定", isOn: $draft.hasDeadline)
                 if draft.hasDeadline {
+                    HStack {
+                        deadlineShortcut("今日", icon: "sun.max", days: 0)
+                        deadlineShortcut("明日", icon: "sun.horizon", days: 1)
+                        deadlineShortcut("7日後", icon: "calendar.badge.clock", days: 7)
+                    }
+                    .buttonStyle(.borderless)
                     DatePicker("日付", selection: $draft.due, displayedComponents: .date)
                     Toggle("時刻も設定", isOn: $draft.hasClock)
                     if draft.hasClock { DatePicker("時刻", selection: $draft.due, displayedComponents: .hourAndMinute) }
@@ -94,6 +100,19 @@ struct SavedTaskEditor: View {
         .task(id: task) {
             guard #available(iOS 26.0, *) else { return }
             planning = try? await TaskPlanning.detail(task.id)
+        }
+    }
+
+    private func deadlineShortcut(_ title: String, icon: String, days: Int) -> some View {
+        Button {
+            let calendar = JapanTime.calendar
+            guard let day = calendar.date(byAdding: .day, value: days, to: .now) else { return }
+            let time = calendar.dateComponents([.hour, .minute], from: draft.due)
+            draft.due = calendar.date(
+                bySettingHour: time.hour ?? 0, minute: time.minute ?? 0, second: 0, of: day
+            ) ?? day
+        } label: {
+            Label(title, systemImage: icon).font(.caption)
         }
     }
 

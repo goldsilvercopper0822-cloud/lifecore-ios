@@ -53,14 +53,6 @@ struct LIFECOREApp: App {
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 0) {
-                Picker("LIFECOREアプリを切り替える", selection: $service) {
-                    ForEach(LIFECOREService.allCases, id: \.self) { entry in
-                        Text(entry.rawValue).tag(entry)
-                    }
-                }
-                .accessibilityIdentifier("lifecore-service-picker")
-                .modifier(TopPickerStyle(maxWidth: 460))
-
                 if service == .main {
                     HStack(spacing: 0) {
                         Button {
@@ -105,18 +97,25 @@ struct LIFECOREApp: App {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 HStack {
-                    Button {
+                    dockButton("LIFECORE", icon: "house.fill", selected: service == .main && tab == .home && mainWeb == nil) {
+                        service = .main
+                        mainWeb = nil
+                        tab = .home
+                    }
+                    dockButton("タスク", icon: "checklist", selected: service == .main && tab == .tasks && mainWeb == nil) {
                         service = .main
                         openSection(.tasks)
-                    } label: {
-                        Label("タスク", systemImage: "checklist").frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    Button {
+                    dockButton("動画", icon: "play.rectangle.fill", selected: service == .business && destinations[.business]?.url == LIFECOREService.businessWork) {
                         service = .business
                         destinations[.business] = LIFECOREWebDestination(url: LIFECOREService.businessWork)
-                    } label: {
-                        Label("動画", systemImage: "play.rectangle").frame(maxWidth: .infinity, minHeight: 44)
                     }
+                    dockButton("Business", icon: "briefcase.fill", selected: service == .business && destinations[.business]?.url != LIFECOREService.businessWork) {
+                        destinations[.business] = LIFECOREWebDestination(url: LIFECOREService.business.home)
+                        service = .business
+                    }
+                    dockButton("Study", icon: "book.fill", selected: service == .study) { service = .study }
+                    dockButton("Health", icon: "heart.fill", selected: service == .helth) { service = .helth }
                 }
                 .background(.bar)
             }
@@ -320,6 +319,19 @@ struct LIFECOREApp: App {
         }
     }
 
+    private func dockButton(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.title3)
+                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func openSection(_ section: LIFECORESection) {
         mainWeb = nil
         switch section {
@@ -342,6 +354,8 @@ struct LIFECOREApp: App {
             tab = .tasks
             taskPath = NavigationPath()
             taskPath.append(id)
+        case .serverTask(let id):
+            openServerTask(id)
         }
     }
 }

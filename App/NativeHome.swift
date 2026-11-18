@@ -143,6 +143,12 @@ struct NativeHome: View {
         }
         .refreshable { await refresh() }
         .task(id: active) { if active { await refresh() } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("LIFECOREFocusTimerChanged"))) { _ in
+            if active { Task { await refresh() } }
+        }
+        .onChange(of: snapshot?.timer.map { "\($0.id):\($0.revision):\($0.workSeconds):\($0.status)" }, initial: true) { _, _ in
+            if let snapshot { AppModel.shared.updateWatchFocus(snapshot.timer) }
+        }
         .sheet(isPresented: $showInbox) { inboxSheet }
         .onChange(of: pushRoute.notificationID, initial: true) { _, identifier in
             if active, identifier != nil {
@@ -170,12 +176,11 @@ struct NativeHome: View {
         List {
             if let snapshot {
                 if let timer = snapshot.timer {
-                    Section("計測中の作業") {
-                        Button(timer.taskTitle) { openTask(timer.taskId) }
-                        LabeledContent("計測済み", value: elapsed(timer.workSeconds))
+                    Section("ポモドーロ") {
+                        HomeFocusBoard(timer: timer) { openTask(timer.taskId) }
                         if snapshot.timerEditable && !working {
                             if timer.status == "running" {
-                                Button("一時停止", systemImage: "pause") { updateTimer(timer, .pause) }
+                                Button("一時停止", systemImage: "pause.fill") { updateTimer(timer, .pause) }
                             } else if timer.status == "paused" || timer.status == "break" {
                                 Button("再開", systemImage: "play") { updateTimer(timer, .resume) }
                             }
@@ -308,11 +313,6 @@ struct NativeHome: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("native-home-task-\(task.id)")
-    }
-
-    private func elapsed(_ seconds: Int) -> String {
-        let value = max(0, seconds)
-        return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
     }
 
     private var inboxSheet: some View {

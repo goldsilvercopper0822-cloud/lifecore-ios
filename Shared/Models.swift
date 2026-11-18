@@ -55,6 +55,7 @@ enum JapanTime {
 enum AppRoute: Hashable {
     case today
     case task(UUID)
+    case serverTask(Int)
 
     init?(url: URL) {
         guard url.scheme == "lifecore", url.user == nil, url.password == nil,
@@ -66,6 +67,10 @@ enum AppRoute: Hashable {
             guard url.pathComponents.count == 2,
                   let id = UUID(uuidString: url.pathComponents[1]) else { return nil }
             self = .task(id)
+        case "server-task":
+            guard url.pathComponents.count == 2,
+                  let id = Int(url.pathComponents[1]), id > 0 else { return nil }
+            self = .serverTask(id)
         default: return nil
         }
     }
@@ -74,6 +79,7 @@ enum AppRoute: Hashable {
         switch self {
         case .today: return URL(string: "lifecore://today")!
         case .task(let id): return URL(string: "lifecore://task/\(id.uuidString)")!
+        case .serverTask(let id): return URL(string: "lifecore://server-task/\(id)")!
         }
     }
 }

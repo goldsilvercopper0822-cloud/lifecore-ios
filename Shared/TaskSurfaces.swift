@@ -17,9 +17,13 @@ struct FocusActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         let startedAt: Date
         let endsAt: Date
+        var pausedRemaining: Int? = nil
+        var revision: Int? = nil
     }
 
     let taskID: UUID
     let title: String
+    var serverTaskID: Int? = nil
+    var sessionID: String? = nil
 }
 #endif

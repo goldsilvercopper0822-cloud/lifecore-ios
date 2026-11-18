@@ -6,6 +6,7 @@ import WidgetKit
 final class PhoneWatchSync: NSObject, WCSessionDelegate {
     private var current: WatchSnapshot?
     var handleTaskCommand: ((WatchTaskCommand) -> Bool)?
+    var handleRefresh: (() -> Void)?
 
     override init() {
         super.init()
@@ -14,7 +15,8 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
         WCSession.default.activate()
     }
 
-    func publish(schedule: [ScheduleItem], fetchedAt: Date?, tasks: [TaskItem], now: Date = .now) {
+    func publish(schedule: [ScheduleItem], fetchedAt: Date?, tasks: [TaskItem],
+                 focus: WatchSnapshot.Focus?, now: Date = .now) {
         let today = JapanTime.calendar.startOfDay(for: now)
         let events = schedule.filter { $0.end > today }
             .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
@@ -30,7 +32,7 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
                 ($1.nextDate ?? .distantFuture, $1.id.uuidString) }
 
         let snapshot = WatchSnapshot(schedule: fetchedAt == nil ? [] : events, calendarFetchedAt: fetchedAt,
-                                     tasks: Array(important.prefix(32)), syncedAt: now)
+                                     tasks: Array(important.prefix(32)), syncedAt: now, focus: focus)
         if current?.tasks != snapshot.tasks, let data = try? JSONEncoder().encode(snapshot),
            WatchSnapshot.save(data) {
             WidgetCenter.shared.reloadTimelines(ofKind: "LIFECORE.NextImportantTask")
@@ -59,6 +61,22 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
 
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in self.sendLatest() }
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+                             replyHandler: @escaping ([String: Any]) -> Void) {
+        guard message[WatchSnapshot.requestKey] as? Bool == true else {
+            replyHandler([:])
+            return
+        }
+        Task { @MainActor in
+            self.handleRefresh?()
+            if let current = self.current, let data = try? JSONEncoder().encode(current) {
+                replyHandler([WatchSnapshot.contextKey: data])
+            } else {
+                replyHandler([:])
+            }
+        }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessageData messageData: Data,

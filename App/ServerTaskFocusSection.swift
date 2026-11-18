@@ -13,15 +13,17 @@ struct ServerTaskFocusSection: View {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let end = Date(timeIntervalSince1970: focusEnd)
                 if focusID == task.id, end > context.date {
-                    LabeledContent("作業タイマー") {
-                        Text(timerInterval: context.date...end, countsDown: true).monospacedDigit()
-                    }
+                    FocusReadout(title: task.title, remaining: Int(ceil(end.timeIntervalSince(context.date))))
                 } else {
-                    Button("着手する（25分）", systemImage: "play.fill") {
-                        busy = true
-                        Task { await start() }
+                    VStack(alignment: .leading, spacing: 12) {
+                        FocusReadout(title: task.title, remaining: 25 * 60)
+                        Button("着手する（25分）", systemImage: "play.fill") {
+                            busy = true
+                            Task { await start() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(busy)
                     }
-                    .disabled(busy)
                 }
             }
             if busy { ProgressView() }
@@ -45,7 +47,9 @@ struct ServerTaskFocusSection: View {
                 ))
             }
             focusID = task.id
-            focusEnd = Date.now.addingTimeInterval(25 * 60).timeIntervalSince1970
+            let end = Date.now.addingTimeInterval(25 * 60)
+            focusEnd = end.timeIntervalSince1970
+            AppModel.shared.publishDetailFocus(title: current.title, end: end)
             await didStart()
         } catch {
             self.error = error.localizedDescription

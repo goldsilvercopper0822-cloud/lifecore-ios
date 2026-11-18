@@ -13,9 +13,16 @@ struct TaskFocusWidget: Widget {
                 }
                 Spacer()
                 clock(context.state)
+                if let sessionID = context.attributes.sessionID, let revision = context.state.revision {
+                    let paused = context.state.pausedRemaining != nil
+                    Button(intent: ChangeFocusTimer(sessionID: sessionID, resume: paused, revision: revision)) {
+                        Image(systemName: paused ? "play.fill" : "pause.fill")
+                    }
+                    .accessibilityLabel(paused ? "再開" : "一時停止")
+                }
             }
             .padding()
-            .widgetURL(AppRoute.task(context.attributes.taskID).url)
+            .widgetURL(destination(context.attributes))
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { Image(systemName: "timer") }
@@ -31,12 +38,22 @@ struct TaskFocusWidget: Widget {
             } minimal: {
                 Image(systemName: "timer")
             }
-            .widgetURL(AppRoute.task(context.attributes.taskID).url)
+            .widgetURL(destination(context.attributes))
         }
     }
 
+    private func destination(_ attributes: FocusActivity) -> URL {
+        (attributes.serverTaskID.map(AppRoute.serverTask) ?? .task(attributes.taskID)).url
+    }
+
     private func clock(_ state: FocusActivity.ContentState) -> some View {
-        Text(timerInterval: state.startedAt...state.endsAt, countsDown: true)
+        Group {
+            if let remaining = state.pausedRemaining {
+                Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
+            } else {
+                Text(timerInterval: state.startedAt...state.endsAt, countsDown: true)
+            }
+        }
             .monospacedDigit()
             .accessibilityLabel("残り時間")
     }

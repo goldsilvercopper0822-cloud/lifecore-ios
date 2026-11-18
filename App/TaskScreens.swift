@@ -73,13 +73,13 @@ struct TaskList: View {
             Section {
                 Picker("表示するタスク", selection: $scope) {
                     ForEach(TaskListScope.allCases, id: \.self) { entry in
-                        Text(entry.title).tag(entry)
+                        Label(entry.title, systemImage: entry == .open ? "circle" : "checkmark.circle").tag(entry)
                     }
                 }
                 .pickerStyle(.segmented)
                 if usesPriority {
                     Picker("優先度で絞る", selection: $priorityGroup) {
-                        Text("すべて").tag(nil as PriorityGroup?)
+                        Label("すべて", systemImage: "line.3.horizontal.decrease").tag(nil as PriorityGroup?)
                         ForEach(PriorityGroup.allCases) { group in
                             Text(group.rawValue).tag(Optional(group))
                         }
@@ -398,7 +398,12 @@ struct TaskList: View {
                 if task.important {
                     Label("重要", systemImage: "flag.fill").foregroundStyle(.orange)
                 }
-                if !task.completed && task.effectiveWorkState != "not_started" { Text(task.stateLabel) }
+                if !task.completed && task.effectiveWorkState != "not_started" {
+                    Label(task.stateLabel, systemImage: "circle.dotted")
+                }
+                if let category = task.category, !category.isEmpty {
+                    Label(category, systemImage: "folder").lineLimit(1)
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -408,7 +413,7 @@ struct TaskList: View {
     @ViewBuilder
     private func deadlineLabel(_ task: ServerTask) -> some View {
         if let deadline = task.deadlineLabel, !deadline.isEmpty {
-            Text(deadline)
+            Label(deadline, systemImage: "calendar")
                 .font(.caption)
                 .foregroundStyle(task.isOverdue == true && !task.completed ? Color.red : Color.secondary)
         }
@@ -499,9 +504,11 @@ struct TaskDetail: View {
                     if let id = task.attachmentID, let capture = SharedCapture.read(id) {
                         Section("共有した内容") { CaptureContent(capture: capture) }
                     }
-                    if let started = task.startedAt, let end = task.focusUntil, end > started {
-                        Section("作業タイマー") {
-                            Text(timerInterval: started...end, countsDown: true).monospacedDigit()
+                    if let end = task.focusUntil {
+                        Section {
+                            TimelineView(.periodic(from: .now, by: 1)) { context in
+                                FocusReadout(title: task.title, remaining: max(0, Int(ceil(end.timeIntervalSince(context.date)))))
+                            }
                         }
                     }
                     if task.phase != .completed {

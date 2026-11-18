@@ -7,6 +7,7 @@ import WidgetKit
 struct LIFECOREWatchApp: App {
     @StateObject private var connection = WatchConnection()
     @State private var confirming: WatchTask?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         let connection = connection
@@ -16,6 +17,9 @@ struct LIFECOREWatchApp: App {
                     scheduleView(on: context.date)
                 }
                 .navigationTitle("LIFECORE")
+                .task(id: scenePhase) {
+                    if scenePhase == .active { connection.requestSync(silent: true) }
+                }
                 .confirmationDialog("完了条件を満たしましたか？", isPresented: Binding(
                     get: { confirming != nil }, set: { if !$0 { confirming = nil } }
                 ), titleVisibility: .visible, presenting: confirming) { task in
@@ -33,7 +37,28 @@ struct LIFECOREWatchApp: App {
 
     private func scheduleView(on date: Date) -> some View {
         List {
+            Section {
+                Button("iPhoneと同期", systemImage: "arrow.triangle.2.circlepath") {
+                    connection.requestSync()
+                }
+                .disabled(connection.sending)
+                if connection.sending { ProgressView() }
+                if let status = connection.status { Text(status).font(.caption2) }
+            }
             if let snapshot = connection.snapshot {
+                if let focus = snapshot.focus {
+                    Section("ポモドーロ") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let start = focus.runningSince, focus.remaining > 0 {
+                                Text(timerInterval: start...start.addingTimeInterval(Double(focus.remaining)), countsDown: true)
+                            } else {
+                                Text(String(format: "%02d:%02d", focus.remaining / 60, focus.remaining % 60))
+                            }
+                            Text(focus.title).font(.caption).lineLimit(2).privacySensitive()
+                        }
+                        .font(.title2.monospacedDigit())
+                    }
+                }
                 Section("今日の予定") {
                     let events = snapshot.today(on: date)
                     if !snapshot.hasCalendar(on: date) {
@@ -80,9 +105,6 @@ struct LIFECOREWatchApp: App {
                             .privacySensitive()
                         }
                     }
-                }
-                if let status = connection.status {
-                    Text(status).font(.caption2)
                 }
                 Text("同期 \(JapanTime.date(snapshot.syncedAt)) \(JapanTime.clock(snapshot.syncedAt))")
                     .font(.caption2)
@@ -134,6 +156,34 @@ private final class WatchConnection: NSObject, ObservableObject, WCSessionDelega
         })
     }
 
+    func requestSync(silent: Bool = false) {
+        guard !sending else { return }
+        guard WCSession.isSupported(), WCSession.default.isReachable else {
+            if !silent { status = "iPhoneに接続してから、もう一度お試しください。" }
+            return
+        }
+        sending = true
+        status = nil
+        WCSession.default.sendMessage([WatchSnapshot.requestKey: true], replyHandler: { [weak self] reply in
+            let data = reply[WatchSnapshot.contextKey] as? Data
+            Task { @MainActor in
+                guard let self else { return }
+                self.sending = false
+                if let data, (try? JSONDecoder().decode(WatchSnapshot.self, from: data)) != nil {
+                    self.receive(data)
+                    if !silent { self.status = "iPhoneのデータを受信しました。" }
+                } else if !silent {
+                    self.status = "iPhoneからデータを受信できませんでした。"
+                }
+            }
+        }, errorHandler: { [weak self] _ in
+            Task { @MainActor in
+                self?.sending = false
+                if !silent { self?.status = "iPhoneとの接続を確認してください。" }
+            }
+        })
+    }
+
     func applyBackgroundContext() async {
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
@@ -166,6 +216,7 @@ private final class WatchConnection: NSObject, ObservableObject, WCSessionDelega
                              error: Error?) {
         guard activationState == .activated else { return }
         self.session(session, didReceiveApplicationContext: session.receivedApplicationContext)
+        Task { @MainActor in self.requestSync(silent: true) }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {

@@ -40,4 +40,35 @@ struct FinishImportantTask: LiveActivityIntent {
         return .result()
     }
 }
+struct ChangeFocusTimer: LiveActivityIntent {
+    static let title: LocalizedStringResource = "作業タイマーを操作"
+
+    @Parameter(title: "計測ID") var sessionID: String
+    @Parameter(title: "再開") var resume: Bool
+    @Parameter(title: "版") var revision: Int
+
+    init() {}
+    init(sessionID: String, resume: Bool, revision: Int) {
+        self.sessionID = sessionID
+        self.resume = resume
+        self.revision = revision
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if !LIFECORE_WIDGET
+        let snapshot = try await HomeData.snapshot()
+        if let timer = snapshot.timer, timer.id == sessionID, timer.revision == revision,
+           snapshot.timerEditable,
+           resume ? ["paused", "break"].contains(timer.status) : timer.status == "running" {
+            let updated = try await HomeData.change(timer, action: resume ? .resume : .pause, requestID: UUID())
+            AppModel.shared.updateWatchFocus(updated)
+        } else {
+            AppModel.shared.updateWatchFocus(snapshot.timer)
+        }
+        NotificationCenter.default.post(name: .init("LIFECOREFocusTimerChanged"), object: nil)
+        #endif
+        return .result()
+    }
+}
 #endif
