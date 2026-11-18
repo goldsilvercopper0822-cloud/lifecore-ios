@@ -19,6 +19,7 @@ struct DayCalendar: View {
     @State private var requestID: UUID?
     @State private var showTasks = false
     @State private var showConnection = false
+    @AppStorage("lifecore.calendar.display-colors") private var colorData = Data()
     @State private var displayedEvent: ScheduleItem?
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
@@ -100,14 +101,14 @@ struct DayCalendar: View {
                 switch display {
                 case .day:
                     DayTimeline(day: day, items: events, openEvent: { displayedEvent = $0 },
-                                dropTask: placeDroppedTask)
+                                dropTask: placeDroppedTask, eventColor: eventColor)
                         .id(day)
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
                                  items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
                                  openDay: { day = $0; display = .day },
-                                 openEvent: { displayedEvent = $0 }, dropTask: placeDroppedTask)
+                                 openEvent: { displayedEvent = $0 }, dropTask: placeDroppedTask, eventColor: eventColor)
                         .id(period.start)
                         .frame(maxHeight: .infinity)
                 case .month:
@@ -173,10 +174,34 @@ struct DayCalendar: View {
             NavigationStack {
                 List {
                     Text(event.title).font(.headline)
-                    LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : dateAndTime(event.start))
-                    if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
-                        LabeledContent("終了", value: dateAndTime(event.end))
+                    if let id = CalendarWorkDrag.taskID(event) {
+                        let task = TaskPlanning.UnscheduledTask(taskId: id, summary: event.title, deadlineDate: nil)
+                        NavigationLink {
+                            SchedulePlacement(task: task, day: event.start, proposedStart: event.start, original: event) { date in
+                                displayedEvent = nil
+                                refreshAfterSave(date)
+                            }
+                        } label: {
+                            VStack(spacing: 9) {
+                                LabeledContent("開始", value: dateAndTime(event.start))
+                                LabeledContent("終了", value: dateAndTime(event.end))
+                            }
+                        }
+                        .accessibilityHint("開始・終了日時を変更")
+                    } else {
+                        LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : dateAndTime(event.start))
+                        if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
+                            LabeledContent("終了", value: dateAndTime(event.end))
+                        }
                     }
+                    Picker("表示色", selection: colorSelection(for: event)) {
+                        ForEach(EventDisplayColor.allCases) { entry in
+                            Label(entry.rawValue, systemImage: "circle.fill")
+                                .foregroundStyle(entry.color)
+                                .tag(entry)
+                        }
+                    }
+                    Text("表示色はこの端末に保存されます。").font(.footnote).foregroundStyle(.secondary)
                 }
                 .navigationTitle("予定")
                 .toolbar {
@@ -185,7 +210,7 @@ struct DayCalendar: View {
                     }
                 }
             }
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -246,6 +271,39 @@ struct DayCalendar: View {
         if period == previous { Task { await load(previous, reset: false) } }
     }
 
+    private enum EventDisplayColor: String, CaseIterable, Codable, Identifiable {
+        case standard = "標準", blue = "青", red = "赤", green = "緑", orange = "オレンジ", purple = "紫"
+        var id: Self { self }
+        var color: Color {
+            switch self {
+            case .standard: return .accentColor
+            case .blue: return .blue
+            case .red: return .red
+            case .green: return .green
+            case .orange: return .orange
+            case .purple: return .purple
+            }
+        }
+    }
+
+    private var eventColors: [String: EventDisplayColor] {
+        (try? JSONDecoder().decode([String: EventDisplayColor].self, from: colorData)) ?? [:]
+    }
+
+    private func eventColor(_ item: ScheduleItem) -> Color {
+        (eventColors[item.id] ?? .standard).color
+    }
+
+    private func colorSelection(for item: ScheduleItem) -> Binding<EventDisplayColor> {
+        Binding {
+            eventColors[item.id] ?? .standard
+        } set: { entry in
+            var colors = eventColors
+            colors[item.id] = entry == .standard ? nil : entry
+            if let data = try? JSONEncoder().encode(colors) { colorData = data }
+        }
+    }
+
     private func dateAndTime(_ time: Date) -> String {
         JapanTime.date(time) + " " + JapanTime.clock(time)
     }
@@ -290,7 +348,13 @@ struct DayCalendar: View {
                 }
                 ForEach(events) { event in
                     Button { displayedEvent = event } label: {
-                        LabeledContent(event.title, value: event.timeLabel)
+                        LabeledContent {
+                            Text(event.timeLabel)
+                        } label: {
+                            Label(event.title, systemImage: "circle.fill")
+                                .labelStyle(.titleAndIcon)
+                                .foregroundStyle(eventColor(event))
+                        }
                     }
                 }
             }
@@ -532,7 +596,7 @@ struct SchedulePlacement: View {
             if let error { Text(error).foregroundStyle(.secondary) }
             if saving { ProgressView("保存中") }
             else if detail == nil, error == nil { ProgressView("タスクを取得中") }
-            Button(original == nil ? "予定に入れる" : "予定を移動") { Task { await save() } }
+            Button(original == nil ? "予定に入れる" : "変更を保存") { Task { await save() } }
                 .disabled(saving || detail.map { canSave($0) } != true || end <= start)
         }
         .navigationTitle("作業予定")

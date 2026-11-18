@@ -58,6 +58,7 @@ struct DayTimeline: View {
     let items: [ScheduleItem]
     let openEvent: (ScheduleItem) -> Void
     let dropTask: (String, Date) -> Bool
+    let eventColor: (ScheduleItem) -> Color
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 60
     @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 55
@@ -76,6 +77,7 @@ struct DayTimeline: View {
                             Button(item.title) { openEvent(item) }
                                 .font(.caption)
                                 .buttonStyle(.bordered)
+                                .tint(eventColor(item))
                                 .lineLimit(1)
                         }
                     }
@@ -123,7 +125,7 @@ struct DayTimeline: View {
                         let width = usableWidth / CGFloat(event.columns)
                         let height = CGFloat(event.end - event.start) / 60 * hourHeight
                         Button { openEvent(event.item) } label: {
-                            CalendarEventCard(item: event.item, showsTime: height >= 42)
+                            CalendarEventCard(item: event.item, showsTime: height >= 42, tint: eventColor(event.item))
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("予定の詳細を表示")
@@ -171,6 +173,7 @@ struct CalendarEventCard: View {
     let item: ScheduleItem
     let showsTime: Bool
     var compact = false
+    let tint: Color
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -182,9 +185,9 @@ struct CalendarEventCard: View {
         .padding(.horizontal, compact ? 4 : 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.top, 3)
-        .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+        .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 2).fill(Color.accentColor).frame(width: compact ? 2 : 3)
+            RoundedRectangle(cornerRadius: 2).fill(tint).frame(width: compact ? 2 : 3)
         }
         .clipped()
     }

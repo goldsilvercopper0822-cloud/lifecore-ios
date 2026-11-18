@@ -7,6 +7,7 @@ struct WeekTimeline: View {
     let openDay: (Date) -> Void
     let openEvent: (ScheduleItem) -> Void
     let dropTask: (String, Date) -> Bool
+    let eventColor: (ScheduleItem) -> Color
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 54
     @ScaledMetric(relativeTo: .caption) private var preferredGutter: CGFloat = 46
@@ -92,7 +93,7 @@ struct WeekTimeline: View {
                                             .padding(.vertical, 5)
                                             .padding(.horizontal, 3)
                                             .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                                            .background(eventColor(item).opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
                                             .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -142,7 +143,7 @@ struct WeekTimeline: View {
                             let lane = width / CGFloat(event.columns)
                             let height = CGFloat(event.end - event.start) / 60 * hourHeight
                             Button { openEvent(event.item) } label: {
-                                CalendarEventCard(item: event.item, showsTime: height >= 42 && lane >= 52, compact: true)
+                                CalendarEventCard(item: event.item, showsTime: height >= 42 && lane >= 52, compact: true, tint: eventColor(event.item))
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("予定の詳細を表示")
