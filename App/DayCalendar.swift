@@ -297,30 +297,38 @@ struct DayCalendar: View {
                     Text("未配置のタスクはありません").foregroundStyle(.secondary)
                 }
                 ForEach(localFeed?.unscheduled ?? []) { task in
-                    Button {
-                        let start = day.addingTimeInterval(9 * 3600)
-                        placement = .init(task: task, start: start, original: nil)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(task.summary)
-                            if let deadline = task.deadlineDate {
-                                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(task.summary).foregroundStyle(.primary)
+                        if let deadline = task.deadlineDate {
+                            Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
-                    .highPriorityGesture(
+                    .accessibilityAction { choose(task) }
+                    .gesture(
                         LongPressGesture(minimumDuration: 0.4)
                             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                            .exclusively(before: TapGesture())
                             .onChanged { value in
-                                if case .second(true, let drag) = value { dragPosition = drag?.location }
+                                if case .first(.second(true, let drag)) = value {
+                                    dragPosition = drag?.location
+                                }
                             }
                             .onEnded { value in
                                 defer { dragPosition = nil }
-                                guard case .second(true, let drag) = value, let drag,
-                                      let date = dropSurface?.date(at: drag.location) else { return }
-                                _ = placeDroppedTask("lifecore-calendar-new:\(task.id)", on: date)
+                                switch value {
+                                case .first(.second(true, let drag)):
+                                    guard let drag, let date = dropSurface?.date(at: drag.location) else { return }
+                                    _ = placeDroppedTask("lifecore-calendar-new:\(task.id)", on: date)
+                                case .second:
+                                    choose(task)
+                                default:
+                                    break
+                                }
                             }
                     )
                 }
@@ -329,6 +337,10 @@ struct DayCalendar: View {
         }
         .frame(width: 200)
         .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private func choose(_ task: TaskPlanning.UnscheduledTask) {
+        placement = .init(task: task, start: day.addingTimeInterval(9 * 3600), original: nil)
     }
 
     private func placeDroppedTask(_ value: String, on start: Date) -> Bool {

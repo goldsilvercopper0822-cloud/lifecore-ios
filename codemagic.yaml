@@ -153,3 +153,26 @@ workflows:
           - LIFECORE 実機テスト
         submit_to_app_store: false
 
+
+  ios-calendar-placement:
+    name: LIFECORE Calendar Placement Check
+    max_build_duration: 20
+    instance_type: mac_mini_m2
+    environment:
+      xcode: "26.5"
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Verify iPad task placement
+        script: |
+          set -euo pipefail
+          device_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith("iPad") and d["isAvailable"]))')
+          xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE \
+            -destination "platform=iOS Simulator,id=$device_id" -derivedDataPath build \
+            -resultBundlePath placement.xcresult CODE_SIGNING_ALLOWED=NO \
+            -only-testing:LIFECORENavigationTests/TopNavigationTests/testDragUnscheduledTaskIntoCalendar test | tee placement.log
+    artifacts:
+      - placement.log
+      - placement.xcresult

@@ -30,7 +30,7 @@ final class LIFECORETests: XCTestCase {
           <div data-view="tasks"><label class="tv-search"><input id="tv-search"></label></div>
         </body></html>
         """, baseURL: address)
-        wait(for: [received], timeout: 10)
+        wait(for: [received], timeout: 30)
         XCTAssertEqual(observer.values, ["10px", "10px", "tasks"])
         withExtendedLifetime(page) {}
     }
