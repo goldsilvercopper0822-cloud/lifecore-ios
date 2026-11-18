@@ -52,6 +52,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
+        NSAlarmKitUsageDescription: LIFECOREで選んだタスクを指定の日時にアラームでお知らせします。
   LIFECOREWidget:
     type: app-extension
     platform: iOS

@@ -66,6 +66,10 @@ struct SavedTaskEditor: View {
                 if !original.project.isEmpty { LabeledContent("案件", value: original.project) }
             }
         }
+        if #available(iOS 26.0, *) {
+            TaskAlarmSection(taskKey: "server-\(task.id)", title: snapshot == nil ? task.title : original.title)
+                .id(task.id)
+        }
         Section {
             if loading || saving { ProgressView(saving ? "保存中" : "タスクを取得中") }
             if let error { Text(error).foregroundStyle(.secondary) }

@@ -488,6 +488,10 @@ struct TaskDetail: View {
                             TextField("完了条件", text: $draft.criteria, axis: .vertical).lineLimit(2...5)
                         }
                     }
+                    if #available(iOS 26.0, *) {
+                        TaskAlarmSection(taskKey: "device-\(task.id)", title: task.title)
+                            .id(task.id)
+                    }
                     if let id = task.attachmentID, let capture = SharedCapture.read(id) {
                         Section("共有した内容") { CaptureContent(capture: capture) }
                     }
