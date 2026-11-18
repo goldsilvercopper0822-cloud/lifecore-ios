@@ -1,6 +1,20 @@
 import Foundation
 
 enum MainSidebarAppearance {
+    static func script(host: String) -> String? {
+        guard let cssData = try? JSONEncoder().encode(css),
+              let hostData = try? JSONEncoder().encode(host) else { return nil }
+        return """
+        (() => {
+            const { hostname, pathname } = window.location;
+            if (hostname !== \(String(decoding: hostData, as: UTF8.self)) || pathname !== "/static/lifecore-main30.html") return;
+            const sheet = new CSSStyleSheet();
+            sheet.replaceSync(\(String(decoding: cssData, as: UTF8.self)));
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+        })();
+        """
+    }
+
     // Style the existing controls so host-provided entries, actions and counts keep working.
     static let css = """
     body > .sidebar {

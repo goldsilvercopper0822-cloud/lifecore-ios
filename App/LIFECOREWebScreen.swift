@@ -134,18 +134,9 @@ private struct LIFECOREWebView: UIViewRepresentable {
     }
 
     private func installMainSidebarAppearance(in configuration: WKWebViewConfiguration) {
-        guard let encoded = try? JSONEncoder().encode(MainSidebarAppearance.css) else { return }
-        let css = String(decoding: encoded, as: UTF8.self)
+        guard let source = MainSidebarAppearance.script(host: LIFECOREWebAddress.host) else { return }
         configuration.userContentController.addUserScript(WKUserScript(
-            source: """
-            (() => {
-                const { hostname, pathname } = window.location;
-                if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html") return;
-                const style = document.createElement("style");
-                style.textContent = \(css);
-                document.head.appendChild(style);
-            })();
-            """,
+            source: source,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
         ))
     }

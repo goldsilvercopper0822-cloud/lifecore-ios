@@ -1,7 +1,40 @@
 import XCTest
+import WebKit
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    @MainActor
+    func testAppTaskStylesApplyWithTheWebPagesStylePolicy() throws {
+        let received = expectation(description: "WebKit applied the task stylesheet")
+        let observer = AppearanceObserver(received)
+        let configuration = WKWebViewConfiguration()
+        let controller = configuration.userContentController
+        let source = try XCTUnwrap(MainSidebarAppearance.script(host: "example.invalid"))
+        controller.add(observer, contentWorld: .defaultClient, name: "appearanceResult")
+        controller.addUserScript(WKUserScript(source: source + """
+
+        window.webkit.messageHandlers.appearanceResult.postMessage([
+            getComputedStyle(document.querySelector(".nav-item")).borderRadius,
+            getComputedStyle(document.querySelector("#tv-search")).borderRadius,
+            document.querySelector(".nav-item").dataset.nav
+        ]);
+        """, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+
+        let page = WKWebView(frame: CGRect(x: 0, y: 0, width: 768, height: 1024), configuration: configuration)
+        let address = try XCTUnwrap(URL(string: "https://example.invalid/static/lifecore-main30.html"))
+        page.loadHTMLString("""
+        <!DOCTYPE html><html><head>
+          <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
+        </head><body>
+          <aside class="sidebar"><button class="nav-item" data-nav="tasks">タスク</button></aside>
+          <div data-view="tasks"><label class="tv-search"><input id="tv-search"></label></div>
+        </body></html>
+        """, baseURL: address)
+        wait(for: [received], timeout: 10)
+        XCTAssertEqual(observer.values, ["10px", "10px", "tasks"])
+        withExtendedLifetime(page) {}
+    }
+
     func testTaskPlacementUsesJapaneseDatesAndChecksMinutePrecision() throws {
         let first = try XCTUnwrap(JapanTime.day("2026-11-17"))
         let start = first.addingTimeInterval(23.5 * 3600)
@@ -199,5 +232,20 @@ final class LIFECORETests: XCTestCase {
         XCTAssertEqual(today.map(\.id), ["all", "night"])
         XCTAssertEqual(today.first?.timeLabel, "終日")
         XCTAssertEqual(ScheduleItem.today(items, on: midnight.addingTimeInterval(86400)).map(\.id), ["tomorrow"])
+    }
+}
+
+@MainActor
+private final class AppearanceObserver: NSObject, WKScriptMessageHandler {
+    let expectation: XCTestExpectation
+    private(set) var values: [String]?
+
+    init(_ expectation: XCTestExpectation) {
+        self.expectation = expectation
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        values = message.body as? [String]
+        expectation.fulfill()
     }
 }
