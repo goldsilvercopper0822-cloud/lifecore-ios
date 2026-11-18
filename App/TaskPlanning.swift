@@ -37,6 +37,8 @@ enum TaskPlanning {
         let effectiveWorkState: String
         let scheduleMode: String
         let scheduleRevision: Int
+        let scheduleAt: String?
+        let scheduleEndAt: String?
 
         var canSchedule: Bool {
             approved && scheduleMode == "unscheduled" && effectiveWorkState != "completed"

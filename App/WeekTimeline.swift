@@ -6,6 +6,7 @@ struct WeekTimeline: View {
     let items: [ScheduleItem]
     let openDay: (Date) -> Void
     let openEvent: (ScheduleItem) -> Void
+    let dropTask: (String, Date) -> Bool
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 54
     @ScaledMetric(relativeTo: .caption) private var preferredGutter: CGFloat = 46
@@ -147,6 +148,7 @@ struct WeekTimeline: View {
                             .accessibilityHint("予定の詳細を表示")
                             .accessibilityIdentifier("week-event-" + event.item.id)
                             .frame(width: max(1, lane - 2), height: max(1, height - 2))
+                            .modifier(CalendarWorkDrag(item: event.item))
                             .offset(x: 1 + CGFloat(event.column) * lane, y: CGFloat(event.start) / 60 * hourHeight)
                         }
                         if JapanTime.calendar.isDateInToday(column.day) {
@@ -167,6 +169,15 @@ struct WeekTimeline: View {
                 }
             }
             .padding(.leading, gutter)
+        }
+        .dropDestination(for: String.self) { values, point in
+            guard values.count == 1, point.x >= gutter, point.x < gutter + gridWidth
+            else { return false }
+            let index = Int((point.x - gutter) / width)
+            guard columns.indices.contains(index),
+                  let date = CalendarWorkDrag.date(day: columns[index].day, y: point.y, hourHeight: hourHeight)
+            else { return false }
+            return dropTask(values[0], date)
         }
         .padding(.top, 6)
     }

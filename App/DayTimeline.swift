@@ -57,6 +57,7 @@ struct DayTimeline: View {
     let day: Date
     let items: [ScheduleItem]
     let openEvent: (ScheduleItem) -> Void
+    let dropTask: (String, Date) -> Bool
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 60
     @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 55
@@ -128,6 +129,7 @@ struct DayTimeline: View {
                         .accessibilityHint("予定の詳細を表示")
                         .accessibilityIdentifier("calendar-event-" + event.item.id)
                         .frame(width: max(1, width - 3), height: max(1, height - 2))
+                        .modifier(CalendarWorkDrag(item: event.item))
                         .offset(x: gutter + 8 + CGFloat(event.column) * width,
                                 y: CGFloat(event.start) / 60 * hourHeight)
                     }
@@ -136,6 +138,12 @@ struct DayTimeline: View {
                     }
                 }
                 .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
+            }
+            .dropDestination(for: String.self) { values, point in
+                guard values.count == 1, point.x >= gutter + 8,
+                      let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight)
+                else { return false }
+                return dropTask(values[0], date)
             }
             .padding(.top, 6)
             .padding(.trailing, 8)
@@ -179,5 +187,30 @@ struct CalendarEventCard: View {
             RoundedRectangle(cornerRadius: 2).fill(Color.accentColor).frame(width: compact ? 2 : 3)
         }
         .clipped()
+    }
+}
+
+struct CalendarWorkDrag: ViewModifier {
+    let item: ScheduleItem
+
+    func body(content: Content) -> some View {
+        if Self.taskID(item) != nil {
+            content.draggable("lifecore-calendar-move:" + item.id)
+        } else {
+            content
+        }
+    }
+
+    static func taskID(_ item: ScheduleItem) -> Int? {
+        let prefix = "lifecore-task-"
+        guard !item.allDay, item.end.timeIntervalSince(item.start) > 1,
+              item.id.hasPrefix(prefix) else { return nil }
+        return Int(item.id.dropFirst(prefix.count))
+    }
+
+    static func date(day: Date, y: CGFloat, hourHeight: CGFloat) -> Date? {
+        guard y >= 0, y < 24 * hourHeight else { return nil }
+        let minute = Int(y / hourHeight * 4) * 15
+        return JapanTime.calendar.startOfDay(for: day).addingTimeInterval(Double(minute * 60))
     }
 }

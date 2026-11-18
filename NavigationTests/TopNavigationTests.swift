@@ -33,8 +33,9 @@ final class TopNavigationTests: XCTestCase {
 
         // Measure against the calendar pane when the iPad sidebar is open.
         let sidebarWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad && app.frame.width >= 760 ? 217 : 0
-        let calendarLeft = app.frame.minX + sidebarWidth
-        let calendarWidth = app.frame.width - sidebarWidth
+        let taskColumnWidth: CGFloat = app.staticTexts["calendar-drag-instructions"].exists ? 201 : 0
+        let calendarLeft = app.frame.minX + sidebarWidth + taskColumnWidth
+        let calendarWidth = app.frame.width - sidebarWidth - taskColumnWidth
 
         let event = app.buttons["calendar-event-layout-wide"]
         XCTAssertTrue(event.waitForExistence(timeout: 10))
@@ -162,9 +163,17 @@ final class TopNavigationTests: XCTestCase {
         )).firstMatch
         XCTAssertTrue(calendarAction.waitForExistence(timeout: 10))
         XCTAssertTrue(calendarAction.isHittable)
+        let taskColumn = app.staticTexts["calendar-drag-instructions"]
+        let hasColumn = taskColumn.exists
         calendarAction.tap()
-        XCTAssertTrue(app.navigationBars["やること"].waitForExistence(timeout: 5))
-        app.buttons["閉じる"].tap()
+        if hasColumn {
+            XCTAssertFalse(taskColumn.exists)
+            calendarAction.tap()
+            XCTAssertTrue(taskColumn.exists)
+        } else {
+            XCTAssertTrue(app.navigationBars["やること"].waitForExistence(timeout: 5))
+            app.buttons["閉じる"].tap()
+        }
         XCTAssertTrue(tasks.isHittable)
 
         board.tap()

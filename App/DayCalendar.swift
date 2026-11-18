@@ -20,6 +20,20 @@ struct DayCalendar: View {
     @State private var showTasks = false
     @State private var showConnection = false
     @State private var displayedEvent: ScheduleItem?
+    @State private var showTaskColumn = true
+    @State private var placement: DropPlacement?
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    private struct DropPlacement: Identifiable {
+        let id = UUID()
+        let task: TaskPlanning.UnscheduledTask
+        let start: Date
+        let original: ScheduleItem?
+    }
+
+    private var usesTaskColumn: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular && display != .month
+    }
 
     private var events: [ScheduleItem] {
         ScheduleItem.today(googleEvents + (localFeed?.items.compactMap(\.item) ?? []), on: day)
@@ -78,25 +92,36 @@ struct DayCalendar: View {
                 .background(.thinMaterial)
             }
             if loading { ProgressView().frame(maxWidth: .infinity).padding(4) }
-            switch display {
-            case .day:
-                DayTimeline(day: day, items: events) { displayedEvent = $0 }
-                    .id(day)
-                    .frame(maxHeight: .infinity)
-            case .week:
-                WeekTimeline(days: weekDays, selected: day,
-                             items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
-                             openDay: { day = $0; display = .day },
-                             openEvent: { displayedEvent = $0 })
-                    .id(period.start)
-                    .frame(maxHeight: .infinity)
-            case .month:
-                monthCalendar
+            HStack(spacing: 0) {
+                if usesTaskColumn && showTaskColumn {
+                    taskColumn
+                    Divider()
+                }
+                switch display {
+                case .day:
+                    DayTimeline(day: day, items: events, openEvent: { displayedEvent = $0 },
+                                dropTask: placeDroppedTask)
+                        .id(day)
+                        .frame(maxHeight: .infinity)
+                case .week:
+                    WeekTimeline(days: weekDays, selected: day,
+                                 items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
+                                 openDay: { day = $0; display = .day },
+                                 openEvent: { displayedEvent = $0 }, dropTask: placeDroppedTask)
+                        .id(period.start)
+                        .frame(maxHeight: .infinity)
+                case .month:
+                    monthCalendar
+                }
             }
+            .frame(maxHeight: .infinity)
             Divider()
             HStack {
                 Spacer()
-                Button("やること", systemImage: "checklist") { showTasks = true }
+                Button("やること", systemImage: "checklist") {
+                    if usesTaskColumn { showTaskColumn.toggle() }
+                    else { showTasks = true }
+                }
                     .buttonStyle(.borderedProminent)
                     .accessibilityLabel("やること")
                     .accessibilityIdentifier("day-calendar-tasks")
@@ -115,12 +140,23 @@ struct DayCalendar: View {
         .sheet(isPresented: $showTasks) {
             CalendarTaskSheet(day: day, tasks: localFeed?.unscheduled ?? [],
                               total: localFeed?.unscheduledCount ?? 0, loading: loading, error: localError) { savedDate in
-                let savedDay = JapanTime.calendar.startOfDay(for: savedDate)
-                let previousPeriod = period
-                day = savedDay
-                if period == previousPeriod { Task { await load(previousPeriod, reset: false) } }
+                refreshAfterSave(savedDate)
             }
             .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $placement) { selection in
+            NavigationStack {
+                SchedulePlacement(task: selection.task, day: selection.start,
+                                  proposedStart: selection.start, original: selection.original) { date in
+                    placement = nil
+                    refreshAfterSave(date)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる") { placement = nil }
+                    }
+                }
+            }
         }
         .sheet(isPresented: $showConnection) {
             NavigationStack {
@@ -151,6 +187,63 @@ struct DayCalendar: View {
             }
             .presentationDetents([.medium])
         }
+    }
+
+    private var taskColumn: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("やること").font(.headline).padding([.top, .horizontal], 12)
+            Text("時間枠にドラッグして配置").font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("calendar-drag-instructions")
+                .padding(.horizontal, 12)
+            List {
+                if let localError { Text(localError).font(.footnote) }
+                else if loading && localFeed == nil { ProgressView() }
+                else if localFeed?.unscheduled.isEmpty != false {
+                    Text("未配置のタスクはありません").foregroundStyle(.secondary)
+                }
+                ForEach(localFeed?.unscheduled ?? []) { task in
+                    Button {
+                        let start = day.addingTimeInterval(9 * 3600)
+                        placement = .init(task: task, start: start, original: nil)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(task.summary)
+                            if let deadline = task.deadlineDate {
+                                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .draggable("lifecore-calendar-new:\(task.id)")
+                }
+            }
+            .listStyle(.plain)
+        }
+        .frame(width: 200)
+        .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private func placeDroppedTask(_ value: String, on start: Date) -> Bool {
+        guard placement == nil, !loading else { return false }
+        let parts = value.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2 else { return false }
+        if parts[0] == "lifecore-calendar-new",
+           let id = Int(parts[1]), let task = localFeed?.unscheduled.first(where: { $0.id == id }) {
+            placement = .init(task: task, start: start, original: nil)
+            return true
+        }
+        guard parts[0] == "lifecore-calendar-move",
+              let original = localFeed?.items.compactMap(\.item).first(where: { $0.id == String(parts[1]) }),
+              let id = CalendarWorkDrag.taskID(original), original.start != start else { return false }
+        let task = TaskPlanning.UnscheduledTask(taskId: id, summary: original.title, deadlineDate: nil)
+        placement = .init(task: task, start: start, original: original)
+        return true
+    }
+
+    private func refreshAfterSave(_ date: Date) {
+        let previous = period
+        day = JapanTime.calendar.startOfDay(for: date)
+        if period == previous { Task { await load(previous, reset: false) } }
     }
 
     private func dateAndTime(_ time: Date) -> String {
@@ -385,6 +478,7 @@ private struct CalendarTaskSheet: View {
 
 struct SchedulePlacement: View {
     let task: TaskPlanning.UnscheduledTask
+    let original: ScheduleItem?
     let didSave: (Date) -> Void
 
     @State private var start: Date
@@ -396,12 +490,14 @@ struct SchedulePlacement: View {
     @State private var availabilityDay: Date?
     @State private var availabilityFailed = false
 
-    init(task: TaskPlanning.UnscheduledTask, day: Date, didSave: @escaping (Date) -> Void) {
+    init(task: TaskPlanning.UnscheduledTask, day: Date, proposedStart: Date? = nil,
+         original: ScheduleItem? = nil, didSave: @escaping (Date) -> Void) {
         self.task = task
+        self.original = original
         self.didSave = didSave
-        let start = JapanTime.calendar.date(byAdding: .hour, value: 9, to: day) ?? day
+        let start = proposedStart ?? JapanTime.calendar.date(byAdding: .hour, value: 9, to: day) ?? day
         _start = State(initialValue: start)
-        _end = State(initialValue: start.addingTimeInterval(30 * 60))
+        _end = State(initialValue: start.addingTimeInterval(original.map { $0.end.timeIntervalSince($0.start) } ?? 30 * 60))
     }
 
     var body: some View {
@@ -436,8 +532,8 @@ struct SchedulePlacement: View {
             if let error { Text(error).foregroundStyle(.secondary) }
             if saving { ProgressView("保存中") }
             else if detail == nil, error == nil { ProgressView("タスクを取得中") }
-            Button("予定に入れる") { Task { await save() } }
-                .disabled(saving || detail?.canSchedule != true || end <= start)
+            Button(original == nil ? "予定に入れる" : "予定を移動") { Task { await save() } }
+                .disabled(saving || detail.map { canSave($0) } != true || end <= start)
         }
         .navigationTitle("作業予定")
         .navigationBarTitleDisplayMode(.inline)
@@ -455,7 +551,7 @@ struct SchedulePlacement: View {
         .task {
             do {
                 let loaded = try await TaskPlanning.detail(task.id)
-                guard loaded.canSchedule else { throw TaskPlanning.PlanningFailure.taskUpdated }
+                guard canSave(loaded) else { throw TaskPlanning.PlanningFailure.taskUpdated }
                 if !Task.isCancelled { detail = loaded }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
@@ -500,8 +596,15 @@ struct SchedulePlacement: View {
         return result
     }
 
+    private func canSave(_ detail: TaskPlanning.Detail) -> Bool {
+        guard let original else { return detail.canSchedule }
+        return detail.approved && detail.effectiveWorkState != "completed" && detail.scheduleMode == "timed"
+            && CalendarConnection.Boundary(date: nil, dateTime: detail.scheduleAt).parsed() == original.start
+            && CalendarConnection.Boundary(date: nil, dateTime: detail.scheduleEndAt).parsed() == original.end
+    }
+
     private func save() async {
-        guard !saving, let detail, detail.canSchedule else { return }
+        guard !saving, let detail, canSave(detail) else { return }
         saving = true
         error = nil
         let date = start
