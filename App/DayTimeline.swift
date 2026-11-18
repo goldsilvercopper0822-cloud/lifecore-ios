@@ -122,21 +122,7 @@ struct DayTimeline: View {
                         let width = usableWidth / CGFloat(event.columns)
                         let height = CGFloat(event.end - event.start) / 60 * hourHeight
                         Button { openEvent(event.item) } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(event.item.title).font(.caption.weight(.semibold)).lineLimit(2)
-                                if height >= 42 {
-                                    Text(event.item.timeLabel).font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }
-                            .padding(.horizontal, 6)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .padding(.top, 3)
-                            .clipped()
-                            .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 2)
-                                    .fill(Color.accentColor).frame(width: 3)
-                            }
+                            CalendarEventCard(item: event.item, showsTime: height >= 42)
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("予定の詳細を表示")
@@ -170,5 +156,28 @@ struct DayTimeline: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+struct CalendarEventCard: View {
+    let item: ScheduleItem
+    let showsTime: Bool
+    var compact = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(item.title).font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
+            if showsTime {
+                Text(item.timeLabel).font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, compact ? 4 : 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.top, 3)
+        .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 2).fill(Color.accentColor).frame(width: compact ? 2 : 3)
+        }
+        .clipped()
     }
 }

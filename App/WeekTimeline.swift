@@ -1,0 +1,173 @@
+import SwiftUI
+
+struct WeekTimeline: View {
+    let days: [Date]
+    let selected: Date
+    let items: [ScheduleItem]
+    let openDay: (Date) -> Void
+    let openEvent: (ScheduleItem) -> Void
+
+    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 54
+    @ScaledMetric(relativeTo: .caption) private var preferredGutter: CGFloat = 46
+
+    var body: some View {
+        let columns = days.map { date in
+            let dailyItems = ScheduleItem.today(items, on: date)
+            return Column(day: date, allDay: dailyItems.filter(\.allDay),
+                          timed: DayTimelineLayout.events(dailyItems, interval: DateInterval(start: date, duration: 86400)))
+        }
+        let firstHour = min(8, Int(columns.compactMap { $0.timed.first?.start }.min() ?? 480) / 60)
+        GeometryReader { viewport in
+            let gutter = min(preferredGutter, viewport.size.width * 0.20)
+            let width = max(1, (viewport.size.width - gutter) / CGFloat(max(1, columns.count)))
+            VStack(spacing: 0) {
+                header(columns, gutter: gutter, width: width)
+                Divider()
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        grid(columns, gutter: gutter, width: width)
+                    }
+                    .onChange(of: firstHour, initial: true) { _, hour in
+                        scroll.scrollTo(hour, anchor: .top)
+                    }
+                }
+            }
+        }
+    }
+
+    private struct Column: Identifiable {
+        let day: Date
+        let allDay: [ScheduleItem]
+        let timed: [DayTimelineLayout.Event]
+        var id: Date { day }
+    }
+
+    private func header(_ columns: [Column], gutter: CGFloat, width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Color.clear.frame(width: gutter, height: 44)
+                ForEach(columns) { column in
+                    let calendar = JapanTime.calendar
+                    let weekdays = ["日", "月", "火", "水", "木", "金", "土"]
+                    let isSelected = calendar.isDate(column.day, inSameDayAs: selected)
+                    let isToday = calendar.isDateInToday(column.day)
+                    Button { openDay(column.day) } label: {
+                        VStack(spacing: 2) {
+                            Text(weekdays[calendar.component(.weekday, from: column.day) - 1])
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(String(calendar.component(.day, from: column.day)))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(isToday ? Color.white : Color.primary)
+                                .frame(minWidth: 25, minHeight: 24)
+                                .background(isToday ? Color.accentColor : .clear, in: Capsule())
+                        }
+                        .frame(width: width, height: 44)
+                        .background(isSelected ? Color.accentColor.opacity(0.10) : .clear)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(JapanTime.date(column.day))
+                    .accessibilityHint("日表示を開く")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            if columns.contains(where: { !$0.allDay.isEmpty }) {
+                Divider()
+                ScrollView {
+                    HStack(alignment: .top, spacing: 0) {
+                        Text("終日")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(width: gutter)
+                            .padding(.vertical, 4)
+                        ForEach(columns) { column in
+                            VStack(spacing: 2) {
+                                ForEach(column.allDay) { item in
+                                    Button { openEvent(item) } label: {
+                                        Text(item.title)
+                                            .font(.caption2)
+                                            .lineLimit(1)
+                                            .padding(.vertical, 5)
+                                            .padding(.horizontal, 3)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("week-all-day-" + item.id)
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                            .padding(.vertical, 2)
+                            .frame(width: width)
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(columns.map { $0.allDay.count }.max() ?? 1, 3)) * 29)
+            }
+        }
+    }
+
+    private func grid(_ columns: [Column], gutter: CGFloat, width: CGFloat) -> some View {
+        let gridWidth = width * CGFloat(columns.count)
+        return VStack(spacing: 0) {
+            ForEach(0..<24) { hour in
+                HStack(alignment: .top, spacing: 0) {
+                    Text(String(format: "%02d:00", hour))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                        .padding(.trailing, 4)
+                        .frame(width: gutter, alignment: .trailing)
+                    Rectangle()
+                        .fill(Color(uiColor: .separator))
+                        .frame(width: gridWidth, height: 0.5)
+                }
+                .frame(height: hourHeight, alignment: .top)
+                .id(hour)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                ForEach(columns) { column in
+                    ZStack(alignment: .topLeading) {
+                        Rectangle()
+                            .fill(Color(uiColor: .separator))
+                            .frame(width: 0.5)
+                            .allowsHitTesting(false)
+                        ForEach(column.timed) { event in
+                            let lane = width / CGFloat(event.columns)
+                            let height = CGFloat(event.end - event.start) / 60 * hourHeight
+                            Button { openEvent(event.item) } label: {
+                                CalendarEventCard(item: event.item, showsTime: height >= 42 && lane >= 52, compact: true)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("予定の詳細を表示")
+                            .accessibilityIdentifier("week-event-" + event.item.id)
+                            .frame(width: max(1, lane - 2), height: max(1, height - 2))
+                            .offset(x: 1 + CGFloat(event.column) * lane, y: CGFloat(event.start) / 60 * hourHeight)
+                        }
+                        if JapanTime.calendar.isDateInToday(column.day) {
+                            TimelineView(.everyMinute) { context in
+                                let minute = context.date.timeIntervalSince(column.day) / 60
+                                if (0..<1440).contains(minute) {
+                                    Rectangle()
+                                        .fill(Color.red)
+                                        .frame(width: width, height: 1)
+                                        .offset(y: CGFloat(minute) / 60 * hourHeight)
+                                }
+                            }
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(width: width, height: hourHeight * 24, alignment: .topLeading)
+                }
+            }
+            .padding(.leading, gutter)
+        }
+        .padding(.top, 6)
+    }
+}

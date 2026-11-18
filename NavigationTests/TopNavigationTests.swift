@@ -64,6 +64,30 @@ final class TopNavigationTests: XCTestCase {
         event.tap()
         XCTAssertTrue(app.navigationBars["予定"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["表示幅を確認する"].exists)
+        app.buttons["閉じる"].tap()
+
+        let week = app.segmentedControls.containing(.button, identifier: "週").firstMatch.buttons["週"]
+        XCTAssertTrue(week.exists)
+        week.tap()
+        let first = app.buttons["week-event-week-first"]
+        let second = app.buttons["week-event-week-second"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(second.isHittable)
+        XCTAssertLessThanOrEqual(first.frame.maxX, second.frame.minX)
+        XCTAssertEqual(first.frame.minY, second.frame.minY, accuracy: 2)
+        XCTAssertTrue(app.buttons["week-all-day-week-all-day"].exists)
+        let range = app.staticTexts["calendar-week-range"]
+        XCTAssertTrue(range.exists)
+        let initialRange = range.label
+        app.buttons["次の週"].tap()
+        XCTAssertNotEqual(range.label, initialRange)
+        app.buttons["前の週"].tap()
+        XCTAssertEqual(range.label, initialRange)
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        second.tap()
+        XCTAssertTrue(app.navigationBars["予定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["別の日の予定"].exists)
+        XCTAssertEqual(app.webViews.count, 0)
     }
 
     @MainActor

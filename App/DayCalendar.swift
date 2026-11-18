@@ -3,6 +3,7 @@ import SwiftUI
 struct DayCalendar: View {
     private enum Display: String, CaseIterable {
         case day = "日"
+        case week = "週"
         case month = "月"
     }
     @ObservedObject var model: AppModel
@@ -24,6 +25,21 @@ struct DayCalendar: View {
         ScheduleItem.today(googleEvents + (localFeed?.items.compactMap(\.item) ?? []), on: day)
     }
 
+    private var mondayCalendar: Calendar {
+        var calendar = JapanTime.calendar
+        calendar.firstWeekday = 2
+        return calendar
+    }
+
+    private var period: DateInterval {
+        let calendar = mondayCalendar
+        return calendar.dateInterval(of: display == .week ? .weekOfYear : .day, for: day)!
+    }
+
+    private var weekDays: [Date] {
+        (0..<7).compactMap { mondayCalendar.date(byAdding: .day, value: $0, to: period.start) }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -33,7 +49,7 @@ struct DayCalendar: View {
                     ForEach(Display.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 160)
+                .frame(maxWidth: 210)
                 Spacer()
                 Link(destination: LIFECOREPanel.calendar.url) {
                     Label("Webカレンダー", systemImage: "safari").labelStyle(.iconOnly)
@@ -41,14 +57,18 @@ struct DayCalendar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            if display == .day { Toolbar(day: $day) }
+            if display == .day {
+                Toolbar(day: $day)
+            } else if display == .week {
+                weekToolbar
+            }
             Divider()
             if googleError != nil || localError != nil {
                 VStack(alignment: .leading, spacing: 5) {
                     if let googleError { Text(googleError) }
                     if let localError { Text(localError) }
                     HStack {
-                        Button("再読み込み") { Task { await load(day, reset: false) } }
+                        Button("再読み込み") { Task { await load(period, reset: false) } }
                         Button("接続設定") { showConnection = true }
                     }
                 }
@@ -58,11 +78,19 @@ struct DayCalendar: View {
                 .background(.thinMaterial)
             }
             if loading { ProgressView().frame(maxWidth: .infinity).padding(4) }
-            if display == .day {
+            switch display {
+            case .day:
                 DayTimeline(day: day, items: events) { displayedEvent = $0 }
                     .id(day)
                     .frame(maxHeight: .infinity)
-            } else {
+            case .week:
+                WeekTimeline(days: weekDays, selected: day,
+                             items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
+                             openDay: { day = $0; display = .day },
+                             openEvent: { displayedEvent = $0 })
+                    .id(period.start)
+                    .frame(maxHeight: .infinity)
+            case .month:
                 monthCalendar
             }
             Divider()
@@ -81,15 +109,16 @@ struct DayCalendar: View {
         .environment(\.calendar, JapanTime.calendar)
         .environment(\.timeZone, JapanTime.zone)
         .background(Color(uiColor: .systemBackground))
-        .task(id: active ? day : nil) {
-            if active { await load(day, reset: true) }
+        .task(id: active ? period : nil) {
+            if active { await load(period, reset: true) }
         }
         .sheet(isPresented: $showTasks) {
             CalendarTaskSheet(day: day, tasks: localFeed?.unscheduled ?? [],
                               total: localFeed?.unscheduledCount ?? 0, loading: loading, error: localError) { savedDate in
                 let savedDay = JapanTime.calendar.startOfDay(for: savedDate)
-                if day == savedDay { Task { await load(savedDay, reset: false) } }
-                else { day = savedDay }
+                let previousPeriod = period
+                day = savedDay
+                if period == previousPeriod { Task { await load(previousPeriod, reset: false) } }
             }
             .presentationDetents([.medium, .large])
         }
@@ -102,15 +131,15 @@ struct DayCalendar: View {
                         }
                     }
             }
-            .onDisappear { Task { await load(day, reset: false) } }
+            .onDisappear { Task { await load(period, reset: false) } }
         }
         .sheet(item: $displayedEvent) { event in
             NavigationStack {
                 List {
                     Text(event.title).font(.headline)
-                    LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : JapanTime.clock(event.start))
+                    LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : dateAndTime(event.start))
                     if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
-                        LabeledContent("終了", value: JapanTime.clock(event.end))
+                        LabeledContent("終了", value: dateAndTime(event.end))
                     }
                 }
                 .navigationTitle("予定")
@@ -121,6 +150,34 @@ struct DayCalendar: View {
                 }
             }
             .presentationDetents([.medium])
+        }
+    }
+
+    private func dateAndTime(_ time: Date) -> String {
+        JapanTime.date(time) + " " + JapanTime.clock(time)
+    }
+
+    private var weekToolbar: some View {
+        HStack {
+            Button { stepWeek(-1) } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel("前の週")
+            Spacer()
+            if let last = weekDays.last {
+                Text(JapanTime.date(period.start) + " 〜 " + JapanTime.date(last))
+                    .font(.headline)
+                    .accessibilityIdentifier("calendar-week-range")
+            }
+            Spacer()
+            Button { stepWeek(1) } label: { Image(systemName: "chevron.right") }
+                .accessibilityLabel("次の週")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func stepWeek(_ direction: Int) {
+        if let next = mondayCalendar.date(byAdding: .weekOfYear, value: direction, to: day) {
+            day = next
         }
     }
 
@@ -148,12 +205,23 @@ struct DayCalendar: View {
         .listStyle(.insetGrouped)
     }
 
-    private func load(_ date: Date, reset: Bool) async {
-        guard date == day else { return }
+    private func load(_ interval: DateInterval, reset: Bool) async {
+        guard interval == period, !Task.isCancelled else { return }
         #if DEBUG
         if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
-            let start = JapanTime.calendar.startOfDay(for: date)
-            googleEvents = [
+            let start = interval.start
+            let nextDay = mondayCalendar.date(byAdding: .day, value: 1, to: start)!
+            let thirdDay = mondayCalendar.date(byAdding: .day, value: 2, to: start)!
+            googleEvents = interval.duration > 86400 ? [
+                ScheduleItem(id: "week-first", title: "週の予定",
+                             start: start.addingTimeInterval(9 * 3600),
+                             end: start.addingTimeInterval(10 * 3600), allDay: false),
+                ScheduleItem(id: "week-second", title: "別の日の予定",
+                             start: nextDay.addingTimeInterval(9 * 3600),
+                             end: nextDay.addingTimeInterval(10 * 3600), allDay: false),
+                ScheduleItem(id: "week-all-day", title: "終日の予定",
+                             start: nextDay, end: thirdDay, allDay: true)
+            ] : [
                 ScheduleItem(id: "layout-wide", title: "表示幅を確認する",
                              start: start.addingTimeInterval(9 * 3600),
                              end: start.addingTimeInterval(10 * 3600), allDay: false),
@@ -181,10 +249,10 @@ struct DayCalendar: View {
         requestID = request
         loading = true
         defer { if requestID == request { loading = false } }
-        async let google = fetchGoogle(date)
-        async let local = fetchLocal(date)
+        async let google = fetchGoogle(interval)
+        async let local = fetchLocal(interval)
         let (googleResult, localResult) = await (google, local)
-        guard !Task.isCancelled, day == date, requestID == request else { return }
+        guard !Task.isCancelled, period == interval, requestID == request else { return }
         switch googleResult {
         case .success(let items): googleEvents = items
         case .failure(let error): googleError = error.localizedDescription
@@ -195,13 +263,18 @@ struct DayCalendar: View {
         }
     }
 
-    private func fetchGoogle(_ date: Date) async -> Result<[ScheduleItem], Error> {
-        do { return .success(try await CalendarConnection.fetch(token: CalendarToken.read(), now: date)) }
-        catch { return .failure(error) }
+    private func fetchGoogle(_ interval: DateInterval) async -> Result<[ScheduleItem], Error> {
+        do {
+            let token = CalendarToken.read()
+            let items = interval.duration > 86400
+                ? try await CalendarConnection.fetch(token: token, interval: interval)
+                : try await CalendarConnection.fetch(token: token, now: interval.start)
+            return .success(items)
+        } catch { return .failure(error) }
     }
 
-    private func fetchLocal(_ date: Date) async -> Result<TaskPlanning.DayFeed, Error> {
-        do { return .success(try await TaskPlanning.day(date)) }
+    private func fetchLocal(_ interval: DateInterval) async -> Result<TaskPlanning.DayFeed, Error> {
+        do { return .success(try await TaskPlanning.events(in: interval)) }
         catch { return .failure(error) }
     }
 

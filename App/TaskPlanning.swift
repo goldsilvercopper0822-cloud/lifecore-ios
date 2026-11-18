@@ -117,6 +117,10 @@ enum TaskPlanning {
         guard let interval = JapanTime.calendar.dateInterval(of: .day, for: date) else {
             throw ServerTasks.Failure.invalidResponse
         }
+        return try await events(in: interval)
+    }
+
+    static func events(in interval: DateInterval) async throws -> DayFeed {
         return try await ServerTasks.send(
             path: "/api/local-calendar/events",
             query: [URLQueryItem(name: "start", value: dayString(interval.start)),

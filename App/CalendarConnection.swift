@@ -22,13 +22,19 @@ enum CalendarConnection {
 
     static func makeRequest(token: String?, now: Date) throws -> URLRequest {
         guard let day = JapanTime.calendar.dateInterval(of: .day, for: now) else { throw Failure.invalidData }
+        return try makeRequest(token: token, interval: DateInterval(start: day.start,
+                                                                    end: day.end.addingTimeInterval(86400)))
+    }
+
+    static func makeRequest(token: String?, interval: DateInterval) throws -> URLRequest {
+        guard interval.duration > 0 else { throw Failure.invalidData }
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = JapanTime.zone
         var url = URLComponents()
         url.scheme = "https"
         url.host = host
         url.path = "/api/calendar/events"
-        url.percentEncodedQuery = [("start", day.start), ("end", day.end.addingTimeInterval(86400))].map { name, date in
+        url.percentEncodedQuery = [("start", interval.start), ("end", interval.end)].map { name, date in
             let value = formatter.string(from: date)
             return "\(name)=\(value.replacingOccurrences(of: "+", with: "%2B"))"
         }.joined(separator: "&")
@@ -42,7 +48,14 @@ enum CalendarConnection {
     }
 
     static func fetch(token: String?, now: Date = .now) async throws -> [ScheduleItem] {
-        let request = try makeRequest(token: token, now: now)
+        try await fetch(makeRequest(token: token, now: now))
+    }
+
+    static func fetch(token: String?, interval: DateInterval) async throws -> [ScheduleItem] {
+        try await fetch(makeRequest(token: token, interval: interval))
+    }
+
+    private static func fetch(_ request: URLRequest) async throws -> [ScheduleItem] {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForResource = 20
