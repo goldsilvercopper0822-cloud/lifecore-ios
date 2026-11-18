@@ -1,0 +1,229 @@
+import SwiftUI
+
+struct SavedTaskEditor: View {
+    let taskID: Int
+    let taxonomy: ServerTasks.Taxonomy?
+    let didSave: () async -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var snapshot: Snapshot?
+    @State private var draft = Draft()
+    @State private var original = Draft()
+    @State private var loading = true
+    @State private var saving = false
+    @State private var needsReload = false
+    @State private var showReload = false
+    @State private var error: String?
+    @State private var requestID = UUID()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let snapshot {
+                    Section {
+                        TextField("タスク名", text: $draft.title)
+                        TextField("説明", text: $draft.description, axis: .vertical).lineLimit(3...8)
+                    }
+                    .disabled(saving)
+                    Section("期限と重要度") {
+                        Toggle("期限を設定", isOn: $draft.hasDeadline)
+                        if draft.hasDeadline {
+                            DatePicker("日付", selection: $draft.due, displayedComponents: .date)
+                            Toggle("時刻も設定", isOn: $draft.hasClock)
+                            if draft.hasClock { DatePicker("時刻", selection: $draft.due, displayedComponents: .hourAndMinute) }
+                        }
+                        Picker("重要度", selection: $draft.priority) {
+                            ForEach(["未設定", "低", "中", "高"], id: \.self) { Text($0).tag($0) }
+                        }
+                    }
+                    .disabled(saving)
+                    Section("ジャンル") {
+                        if let taxonomy {
+                            Picker("カテゴリ", selection: $draft.category) {
+                                ForEach(Array(Set(taxonomy.categories + [snapshot.plan.category, ""])).sorted(), id: \.self) {
+                                    Text($0.isEmpty ? "未設定" : $0).tag($0)
+                                }
+                            }
+                            if snapshot.task.businessLink?.projectId == nil {
+                                projectPicker(taxonomy)
+                            } else {
+                                LabeledContent("登録済み案件", value: draft.project)
+                            }
+                        } else {
+                            LabeledContent("カテゴリ", value: draft.category.isEmpty ? "未設定" : draft.category)
+                            LabeledContent("案件", value: draft.project.isEmpty ? "未設定" : draft.project)
+                        }
+                    }
+                    .disabled(saving)
+                    if !snapshot.task.approved || snapshot.restoreValidationOnly == true {
+                        Text("このタスクは現在編集できません。").foregroundStyle(.secondary)
+                    }
+                }
+                if loading || saving { ProgressView(saving ? "保存中" : "タスクを取得中") }
+                if let error { Text(error).foregroundStyle(.secondary) }
+                if !loading && (snapshot == nil || needsReload) {
+                    Button("再読み込み") {
+                        if draft != original && snapshot != nil { showReload = true }
+                        else { Task { await load() } }
+                    }
+                }
+            }
+            .navigationTitle("タスクを編集")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { Task { await save() } }
+                        .disabled(loading || saving || needsReload || snapshot?.task.approved != true ||
+                                  snapshot?.restoreValidationOnly == true || draft == original ||
+                                  draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .confirmationDialog("入力した変更を破棄して再読み込みしますか？", isPresented: $showReload) {
+                Button("再読み込み", role: .destructive) { Task { await load() } }
+                Button("キャンセル", role: .cancel) {}
+            }
+        }
+        .environment(\.timeZone, JapanTime.zone)
+        .interactiveDismissDisabled(saving)
+        .onChange(of: draft) { _, _ in requestID = UUID() }
+        .task { await load() }
+    }
+
+    private func projectPicker(_ taxonomy: ServerTasks.Taxonomy) -> some View {
+        let businesses = Dictionary(grouping: taxonomy.projects, by: \.businessName)
+        return Menu {
+            Button("未設定") { draft.project = ""; draft.projectID = nil }
+            ForEach(businesses.keys.sorted(), id: \.self) { business in
+                Menu(business) {
+                    ForEach(businesses[business] ?? []) { item in
+                        Button(item.title + "（" + item.clientName + "）") {
+                            draft.project = item.title
+                            draft.projectID = item.id
+                        }
+                    }
+                }
+            }
+            if !taxonomy.legacyProjects.isEmpty {
+                Menu("以前の案件") {
+                    ForEach(taxonomy.legacyProjects, id: \.self) { name in
+                        Button(name) { draft.project = name; draft.projectID = nil }
+                    }
+                }
+            }
+        } label: {
+            LabeledContent("事業・案件", value: draft.project.isEmpty ? "未設定" : draft.project)
+        }
+    }
+
+    private var endpoint: String { "/api/tasks/\(taskID)/editor" }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do {
+            let result: Snapshot = try await ServerTasks.send(path: endpoint)
+            guard result.task.id == taskID else { throw ServerTasks.Failure.invalidResponse }
+            let date = result.task.dueAt.flatMap { CalendarConnection.Boundary(date: nil, dateTime: $0).parsed() }
+            let day = result.task.dueDate.flatMap(JapanTime.day)
+            let value = Draft(title: result.task.title, description: result.description,
+                              priority: result.plan.priority, category: result.plan.category, project: result.plan.project,
+                              hasDeadline: date != nil || day != nil, hasClock: date != nil, due: date ?? day ?? .now)
+            snapshot = result
+            draft = value
+            original = value
+            needsReload = false
+            error = nil
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    private func save() async {
+        guard let snapshot, !saving, !needsReload, snapshot.task.approved,
+              snapshot.restoreValidationOnly != true, draft != original else { return }
+        saving = true
+        error = nil
+        defer { saving = false }
+        do {
+            let deadline: [String: Any]
+            let unchanged = original.hasDeadline == draft.hasDeadline &&
+                (!draft.hasDeadline || (draft.hasClock == original.hasClock && draft.due == original.due))
+            if unchanged { deadline = ["mode": "keep"] }
+            else if draft.hasDeadline {
+                var confirmed: [String: Any] = ["mode": "confirm", "day": TaskPlanning.dayString(draft.due), "acknowledged": true]
+                if draft.hasClock {
+                    let parts = JapanTime.calendar.dateComponents([.hour, .minute], from: draft.due)
+                    confirmed["clock"] = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+                }
+                deadline = confirmed
+            } else { deadline = ["mode": "none"] }
+
+            let task = snapshot.task
+            var body: [String: Any] = [
+                "request_id": requestID.uuidString, "expected_signature": snapshot.signature,
+                "title": draft.title.trimmingCharacters(in: .whitespacesAndNewlines),
+                "description": draft.description, "priority": draft.priority, "category": draft.category,
+                "project": draft.project, "state": task.effectiveWorkState, "deadline": deadline
+            ]
+            body["owner"] = task.owner
+            body["waiting_reason"] = task.waitingReason
+            body["waiting_for"] = task.waitingFor
+            body["follow_up_date"] = task.followUpDate
+            body["estimated_minutes"] = snapshot.plan.estimatedMinutes
+            body["project_id"] = draft.projectID
+            struct Receipt: Decodable { let id: Int }
+            let receipt: Receipt = try await ServerTasks.send(
+                path: endpoint, method: "PATCH", body: JSONSerialization.data(withJSONObject: body)
+            )
+            guard receipt.id == taskID else { throw ServerTasks.Failure.invalidResponse }
+            await didSave()
+            dismiss()
+        } catch let failure as ServerTasks.Failure {
+            if case .conflict = failure { needsReload = true }
+            error = failure.localizedDescription
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private struct Draft: Equatable {
+        var title = ""
+        var description = ""
+        var priority = "未設定"
+        var category = ""
+        var project = ""
+        var projectID: String?
+        var hasDeadline = false
+        var hasClock = false
+        var due = Date.now
+    }
+
+    private struct Snapshot: Decodable {
+        struct Task: Decodable {
+            struct BusinessLink: Decodable { let projectId: String? }
+            let id: Int
+            let title: String
+            let approved: Bool
+            let effectiveWorkState: String
+            let owner: String?
+            let waitingReason: String?
+            let waitingFor: String?
+            let followUpDate: String?
+            let dueDate: String?
+            let dueAt: String?
+            let businessLink: BusinessLink?
+        }
+        struct Plan: Decodable {
+            let priority: String
+            let category: String
+            let project: String
+            let estimatedMinutes: Int?
+        }
+        let task: Task
+        let plan: Plan
+        let description: String
+        let signature: String
+        let restoreValidationOnly: Bool?
+    }
+}

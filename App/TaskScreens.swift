@@ -353,6 +353,9 @@ struct TaskList: View {
             if !task.completed {
                 Button("空き時間を探して予定に入れる", systemImage: "calendar.badge.plus") { scheduling = task }
             }
+            SavedTaskEditButton(taskID: task.id, taxonomy: taxonomy) {
+                await server.refresh(snapshotScope, filter: filter)
+            }
             if let local = server.links.first(where: { $0.value == task.id })?.key {
                 NavigationLink("端末の通知・作業設定", value: local)
             }
@@ -378,6 +381,27 @@ struct TaskList: View {
             }
             .padding(.vertical, 2)
         }
+    }
+}
+
+private struct SavedTaskEditButton: View {
+    let taskID: Int
+    let taxonomy: ServerTasks.Taxonomy?
+    let didSave: () async -> Void
+    @Environment(\.dismiss) private var back
+    @State private var showing = false
+    @State private var saved = false
+
+    var body: some View {
+        Button("編集", systemImage: "pencil") { showing = true }
+            .sheet(isPresented: $showing, onDismiss: {
+                if saved { back() }
+            }) {
+                SavedTaskEditor(taskID: taskID, taxonomy: taxonomy) {
+                    await didSave()
+                    saved = true
+                }
+            }
     }
 }
 
