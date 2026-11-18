@@ -1,11 +1,10 @@
 import SwiftUI
 
 struct SavedTaskEditor: View {
-    let taskID: Int
+    let task: ServerTask
     let taxonomy: ServerTasks.Taxonomy?
     let didSave: () async -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @State private var snapshot: Snapshot?
     @State private var draft = Draft()
     @State private var original = Draft()
@@ -16,78 +15,127 @@ struct SavedTaskEditor: View {
     @State private var error: String?
     @State private var requestID = UUID()
 
+    enum Field { case title, description, deadline, priority, category, project }
+    @State private var field: Field?
+
+    private var canEdit: Bool {
+        !loading && !saving && !needsReload && snapshot?.task.approved == true &&
+            snapshot?.restoreValidationOnly != true
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                if let snapshot {
-                    Section {
-                        TextField("タスク名", text: $draft.title)
-                        TextField("説明", text: $draft.description, axis: .vertical).lineLimit(3...8)
-                    }
-                    .disabled(saving)
-                    Section("期限と重要度") {
-                        Toggle("期限を設定", isOn: $draft.hasDeadline)
-                        if draft.hasDeadline {
-                            DatePicker("日付", selection: $draft.due, displayedComponents: .date)
-                            Toggle("時刻も設定", isOn: $draft.hasClock)
-                            if draft.hasClock { DatePicker("時刻", selection: $draft.due, displayedComponents: .hourAndMinute) }
-                        }
-                        Picker("重要度", selection: $draft.priority) {
-                            ForEach(["未設定", "低", "中", "高"], id: \.self) { Text($0).tag($0) }
-                        }
-                    }
-                    .disabled(saving)
-                    Section("ジャンル") {
-                        if let taxonomy {
-                            Picker("カテゴリ", selection: $draft.category) {
-                                ForEach(Array(Set(taxonomy.categories + [snapshot.plan.category, ""])).sorted(), id: \.self) {
-                                    Text($0.isEmpty ? "未設定" : $0).tag($0)
-                                }
-                            }
-                            if snapshot.task.businessLink?.projectId == nil {
-                                projectPicker(taxonomy)
-                            } else {
-                                LabeledContent("登録済み案件", value: draft.project)
-                            }
-                        } else {
-                            LabeledContent("カテゴリ", value: draft.category.isEmpty ? "未設定" : draft.category)
-                            LabeledContent("案件", value: draft.project.isEmpty ? "未設定" : draft.project)
-                        }
-                    }
-                    .disabled(saving)
-                    if !snapshot.task.approved || snapshot.restoreValidationOnly == true {
-                        Text("このタスクは現在編集できません。").foregroundStyle(.secondary)
-                    }
-                }
-                if loading || saving { ProgressView(saving ? "保存中" : "タスクを取得中") }
-                if let error { Text(error).foregroundStyle(.secondary) }
-                if !loading && (snapshot == nil || needsReload) {
-                    Button("再読み込み") {
-                        if draft != original && snapshot != nil { showReload = true }
-                        else { Task { await load() } }
-                    }
-                }
+        Section {
+            fieldRow(.title, "タスク名", value: snapshot == nil ? task.title : original.title) {
+                TextField("タスク名", text: $draft.title)
             }
-            .navigationTitle("タスクを編集")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(saving) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { Task { await save() } }
-                        .disabled(loading || saving || needsReload || snapshot?.task.approved != true ||
-                                  snapshot?.restoreValidationOnly == true || draft == original ||
-                                  draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .confirmationDialog("入力した変更を破棄して再読み込みしますか？", isPresented: $showReload) {
-                Button("再読み込み", role: .destructive) { Task { await load() } }
-                Button("キャンセル", role: .cancel) {}
+            fieldRow(.description, "説明", value: snapshot == nil ? task.description : original.description) {
+                TextField("説明", text: $draft.description, axis: .vertical).lineLimit(3...8)
             }
         }
-        .environment(\.timeZone, JapanTime.zone)
-        .interactiveDismissDisabled(saving)
+        Section {
+            fieldRow(.deadline, "期限", value: deadlineLabel) {
+                Toggle("期限を設定", isOn: $draft.hasDeadline)
+                if draft.hasDeadline {
+                    DatePicker("日付", selection: $draft.due, displayedComponents: .date)
+                    Toggle("時刻も設定", isOn: $draft.hasClock)
+                    if draft.hasClock { DatePicker("時刻", selection: $draft.due, displayedComponents: .hourAndMinute) }
+                }
+            }
+            fieldRow(.priority, "重要度", value: snapshot == nil ? task.priority : original.priority) {
+                Picker("重要度", selection: $draft.priority) {
+                    ForEach(["未設定", "低", "中", "高"], id: \.self) { Text($0).tag($0) }
+                }
+            }
+            if let taxonomy, let snapshot {
+                fieldRow(.category, "カテゴリ", value: original.category) {
+                    Picker("カテゴリ", selection: $draft.category) {
+                            ForEach(Array(Set(taxonomy.categories + [original.category, ""])).sorted(), id: \.self) {
+                                Text($0.isEmpty ? "未設定" : $0).tag($0)
+                        }
+                    }
+                }
+                if snapshot.task.businessLink?.projectId == nil {
+                    fieldRow(.project, "事業・案件", value: original.project) { projectPicker(taxonomy) }
+                } else {
+                    LabeledContent("登録済み案件", value: original.project)
+                }
+            } else {
+                LabeledContent("カテゴリ", value: (snapshot == nil ? task.category : original.category).flatMap {
+                    $0.isEmpty ? nil : $0
+                } ?? "未設定")
+                if !original.project.isEmpty { LabeledContent("案件", value: original.project) }
+            }
+        }
+        Section {
+            if loading || saving { ProgressView(saving ? "保存中" : "タスクを取得中") }
+            if let error { Text(error).foregroundStyle(.secondary) }
+            if !loading && (snapshot == nil || needsReload) {
+                Button("再読み込み") {
+                    if draft != original && snapshot != nil { showReload = true }
+                    else { Task { await load() } }
+                }
+            }
+            if let snapshot, !snapshot.task.approved || snapshot.restoreValidationOnly == true {
+                Text("このタスクは現在編集できません。").foregroundStyle(.secondary)
+            }
+        }
+        .confirmationDialog("入力した変更を破棄して再読み込みしますか？", isPresented: $showReload) {
+            Button("再読み込み", role: .destructive) { Task { await load() } }
+            Button("キャンセル", role: .cancel) {}
+        }
         .onChange(of: draft) { _, _ in requestID = UUID() }
-        .task { await load() }
+        .task(id: task.id) { await load() }
+    }
+
+    private var deadlineLabel: String? {
+        guard snapshot != nil else { return task.deadlineLabel }
+        guard original.hasDeadline else { return nil }
+        return JapanTime.date(original.due) + (original.hasClock ? " " + JapanTime.clock(original.due) : "")
+    }
+
+    @ViewBuilder
+    private func fieldRow<Content: View>(
+        _ target: Field, _ title: String, value: String?, @ViewBuilder content: () -> Content
+    ) -> some View {
+        Button {
+            draft = original
+            error = nil
+            field = target
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                Text(value.flatMap { $0.isEmpty ? nil : $0 } ?? "未設定")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(target == .description ? 3 : 2)
+                    .multilineTextAlignment(.trailing)
+                if canEdit {
+                    Image(systemName: field == target ? "chevron.down" : "chevron.right")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!canEdit || field != nil)
+        .accessibilityIdentifier("task-field-\(target)")
+        if field == target {
+            content().disabled(saving || needsReload)
+            HStack {
+                Button("キャンセル") {
+                    draft = original
+                    field = nil
+                    if !needsReload { error = nil }
+                }
+                .disabled(saving)
+                Spacer()
+                Button("保存") { Task { await save() } }
+                    .fontWeight(.semibold)
+                    .disabled(!canEdit || draft == original ||
+                              draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .buttonStyle(.borderless)
+        }
     }
 
     private func projectPicker(_ taxonomy: ServerTasks.Taxonomy) -> some View {
@@ -116,14 +164,14 @@ struct SavedTaskEditor: View {
         }
     }
 
-    private var endpoint: String { "/api/tasks/\(taskID)/editor" }
+    private var endpoint: String { "/api/tasks/\(task.id)/editor" }
 
     private func load() async {
         loading = true
         defer { loading = false }
         do {
             let result: Snapshot = try await ServerTasks.send(path: endpoint)
-            guard result.task.id == taskID else { throw ServerTasks.Failure.invalidResponse }
+            guard result.task.id == task.id else { throw ServerTasks.Failure.invalidResponse }
             let date = result.task.dueAt.flatMap { CalendarConnection.Boundary(date: nil, dateTime: $0).parsed() }
             let day = result.task.dueDate.flatMap(JapanTime.day)
             let value = Draft(title: result.task.title, description: result.description,
@@ -132,6 +180,7 @@ struct SavedTaskEditor: View {
             snapshot = result
             draft = value
             original = value
+            field = nil
             needsReload = false
             error = nil
         } catch {
@@ -176,9 +225,11 @@ struct SavedTaskEditor: View {
             let receipt: Receipt = try await ServerTasks.send(
                 path: endpoint, method: "PATCH", body: JSONSerialization.data(withJSONObject: body)
             )
-            guard receipt.id == taskID else { throw ServerTasks.Failure.invalidResponse }
+            guard receipt.id == self.task.id else { throw ServerTasks.Failure.invalidResponse }
             await didSave()
-            dismiss()
+            field = nil
+            snapshot = nil
+            await load()
         } catch let failure as ServerTasks.Failure {
             if case .conflict = failure { needsReload = true }
             error = failure.localizedDescription

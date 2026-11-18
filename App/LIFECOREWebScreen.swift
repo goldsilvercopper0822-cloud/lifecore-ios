@@ -119,6 +119,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
         configuration.websiteDataStore = .default()
         if service == .main {
             installMainNavigation(in: configuration, coordinator: context.coordinator)
+            installMainSidebarAppearance(in: configuration)
             if panel == .board { installBoardSelection(in: configuration) }
         }
         let browser = WKWebView(frame: .zero, configuration: configuration)
@@ -130,6 +131,23 @@ private struct LIFECOREWebView: UIViewRepresentable {
         context.coordinator.destinationID = destination?.id
         browser.load(URLRequest(url: destination?.url ?? panel?.url ?? service.home))
         return browser
+    }
+
+    private func installMainSidebarAppearance(in configuration: WKWebViewConfiguration) {
+        guard let encoded = try? JSONEncoder().encode(MainSidebarAppearance.css) else { return }
+        let css = String(decoding: encoded, as: UTF8.self)
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+            (() => {
+                const { hostname, pathname } = window.location;
+                if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html") return;
+                const style = document.createElement("style");
+                style.textContent = \(css);
+                document.head.appendChild(style);
+            })();
+            """,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
     }
 
     private func installMainNavigation(in configuration: WKWebViewConfiguration, coordinator: Coordinator) {

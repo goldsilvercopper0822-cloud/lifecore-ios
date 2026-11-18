@@ -24,6 +24,12 @@ final class AppModel: ObservableObject {
     private var testInProgress = false
 
     init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_TASK_DETAIL_FIXTURE"] == "1" {
+            tasks = [TaskItem(title: "詳細表示のテストタスク")]
+            return
+        }
+        #endif
         if let data = UserDefaults.standard.data(forKey: tasksKey) {
             do {
                 tasks = try JSONDecoder().decode([TaskItem].self, from: data)
@@ -97,6 +103,12 @@ final class AppModel: ObservableObject {
     }
 
     private func replaceTasks(_ updated: [TaskItem]) -> Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_TASK_DETAIL_FIXTURE"] == "1" {
+            tasks = updated
+            return true
+        }
+        #endif
         do {
             let data = try JSONEncoder().encode(updated)
             UserDefaults.standard.set(data, forKey: tasksKey)

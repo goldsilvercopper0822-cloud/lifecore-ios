@@ -1,10 +1,15 @@
 import SwiftUI
 
 struct DayCalendar: View {
+    private enum Display: String, CaseIterable {
+        case day = "日"
+        case month = "月"
+    }
     @ObservedObject var model: AppModel
     let active: Bool
 
     @State private var day = JapanTime.calendar.startOfDay(for: .now)
+    @State private var display: Display = .day
     @State private var googleEvents: [ScheduleItem] = []
     @State private var localFeed: TaskPlanning.DayFeed?
     @State private var googleError: String?
@@ -21,7 +26,22 @@ struct DayCalendar: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Toolbar(day: $day)
+            HStack {
+                Button("今日") { day = JapanTime.calendar.startOfDay(for: .now) }
+                Spacer()
+                Picker("カレンダーの表示", selection: $display) {
+                    ForEach(Display.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 160)
+                Spacer()
+                Link(destination: LIFECOREPanel.calendar.url) {
+                    Label("Webカレンダー", systemImage: "safari").labelStyle(.iconOnly)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            if display == .day { Toolbar(day: $day) }
             Divider()
             if googleError != nil || localError != nil {
                 VStack(alignment: .leading, spacing: 5) {
@@ -38,9 +58,13 @@ struct DayCalendar: View {
                 .background(.thinMaterial)
             }
             if loading { ProgressView().frame(maxWidth: .infinity).padding(4) }
-            DayTimeline(day: day, items: events) { displayedEvent = $0 }
-                .id(day)
-                .frame(maxHeight: .infinity)
+            if display == .day {
+                DayTimeline(day: day, items: events) { displayedEvent = $0 }
+                    .id(day)
+                    .frame(maxHeight: .infinity)
+            } else {
+                monthCalendar
+            }
             Divider()
             HStack {
                 Spacer()
@@ -53,6 +77,9 @@ struct DayCalendar: View {
             .padding(.vertical, 8)
             .background(.bar)
         }
+        .tint(.red)
+        .environment(\.calendar, JapanTime.calendar)
+        .environment(\.timeZone, JapanTime.zone)
         .background(Color(uiColor: .systemBackground))
         .task(id: active ? day : nil) {
             if active { await load(day, reset: true) }
@@ -95,6 +122,30 @@ struct DayCalendar: View {
             }
             .presentationDetents([.medium])
         }
+    }
+
+    private var monthCalendar: some View {
+        List {
+            DatePicker("日付", selection: Binding(
+                get: { day },
+                set: { day = JapanTime.calendar.startOfDay(for: $0) }
+            ), displayedComponents: .date)
+            .datePickerStyle(.graphical)
+            .labelsHidden()
+            .frame(maxWidth: 480)
+            .frame(maxWidth: .infinity)
+            Section(JapanTime.date(day)) {
+                if events.isEmpty && !loading && googleError == nil && localError == nil {
+                    Text("予定はありません").foregroundStyle(.secondary)
+                }
+                ForEach(events) { event in
+                    Button { displayedEvent = event } label: {
+                        LabeledContent(event.title, value: event.timeLabel)
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
     }
 
     private func load(_ date: Date, reset: Bool) async {
@@ -170,7 +221,6 @@ struct DayCalendar: View {
                     Spacer()
                     Button { step(1) } label: { Image(systemName: "chevron.right") }
                         .accessibilityLabel("次の日")
-                    Button("今日") { day = calendar.startOfDay(for: .now) }
                 }
                 HStack(spacing: 3) {
                     ForEach(0..<7) { index in
@@ -185,7 +235,7 @@ struct DayCalendar: View {
                                     Text(String(calendar.component(.day, from: date))).font(.subheadline.weight(.medium))
                                 }
                                 .frame(maxWidth: .infinity, minHeight: 44)
-                                .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 10))
+                                .background(selected ? Color.red : .clear, in: RoundedRectangle(cornerRadius: 22))
                                 .foregroundStyle(selected ? Color.white : Color.primary)
                             }
                             .buttonStyle(.plain)

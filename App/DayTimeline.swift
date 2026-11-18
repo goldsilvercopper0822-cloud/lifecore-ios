@@ -145,11 +145,30 @@ struct DayTimeline: View {
                         .offset(x: gutter + 8 + CGFloat(event.column) * width,
                                 y: CGFloat(event.start) / 60 * hourHeight)
                     }
+                    if JapanTime.calendar.isDateInToday(day) {
+                        currentTimeLine(width: usableWidth)
+                    }
                 }
                 .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
             }
             .padding(.top, 6)
             .padding(.trailing, 8)
         }
+    }
+
+    private func currentTimeLine(width: CGFloat) -> some View {
+        TimelineView(.everyMinute) { context in
+            let minute = context.date.timeIntervalSince(JapanTime.calendar.startOfDay(for: day)) / 60
+            if minute >= 0 && minute < 24 * 60 {
+                HStack(spacing: 0) {
+                    Circle().fill(.red).frame(width: 7, height: 7)
+                    Rectangle().fill(.red).frame(height: 1)
+                }
+                .frame(width: width, height: 7)
+                .offset(x: gutter + 8, y: CGFloat(minute) / 60 * hourHeight - 3)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

@@ -150,11 +150,7 @@ struct LIFECOREApp: App {
         case .web:
             webScreen(.main)
         case .today:
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                DayCalendar(model: model, active: service == .main && tab == .today)
-            } else {
-                tabletCalendar
-            }
+            DayCalendar(model: model, active: service == .main && tab == .today)
         case .board:
             if UIDevice.current.userInterfaceIdiom == .phone {
                 NavigationStack {
@@ -170,20 +166,6 @@ struct LIFECOREApp: App {
                         TaskDetail(model: model, id: id)
                     }
             }
-        }
-    }
-
-    private var tabletCalendar: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button("今日の予定", systemImage: "list.bullet") { showSchedule = true }
-                    .labelStyle(.titleAndIcon)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(.bar)
-            taskPanel(.calendar)
         }
     }
 

@@ -18,6 +18,16 @@ struct TaskList: View {
     @State private var taxonomyUnavailable = false
     @State private var completionError: String?
     @State private var scheduling: ServerTask?
+    @State private var selected: Selection?
+
+    private enum Selection: Hashable {
+        case server(ServerTask)
+        case local(UUID)
+    }
+
+    private var showsSideDetail: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
 
     private struct Query: Hashable {
         let scope: TaskListScope
@@ -55,7 +65,7 @@ struct TaskList: View {
             if $0.important != $1.important { return $0.important }
             return ($0.due ?? .distantFuture) < ($1.due ?? .distantFuture)
         }
-        List {
+        let list = List {
             Section {
                 Picker("表示するタスク", selection: $scope) {
                     ForEach(TaskListScope.allCases, id: \.self) { entry in
@@ -150,6 +160,33 @@ struct TaskList: View {
                 }
             }
         }
+        .refreshable {
+            async let choices: Void = loadTaxonomy()
+            await server.refresh(query.scope, filter: query.filter)
+            await choices
+        }
+
+        return Group {
+            if showsSideDetail {
+                GeometryReader { viewport in
+                    HStack(spacing: 0) {
+                        list.frame(width: min(410, viewport.size.width * 0.43))
+                        Divider()
+                        switch selected {
+                        case .server(let task):
+                            serverDetail(task, filter: filter).id(task.id)
+                        case .local(let id):
+                            TaskDetail(model: model, id: id).id(id)
+                        case nil:
+                            ContentUnavailableView("タスクを選択", systemImage: "checklist")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                }
+            } else {
+                list
+            }
+        }
         .navigationTitle("タスク")
         .searchable(text: $search, prompt: "タスク名・案件・カテゴリを検索")
         .task(id: active ? query : nil) {
@@ -161,11 +198,6 @@ struct TaskList: View {
             await server.refresh(query.scope, filter: query.filter)
         }
         .task(id: active) { if active { await loadTaxonomy() } }
-        .refreshable {
-            async let choices: Void = loadTaxonomy()
-            await server.refresh(query.scope, filter: query.filter)
-            await choices
-        }
         .navigationDestination(for: ServerTask.self) { task in
             serverDetail(task, filter: filter)
         }
@@ -183,7 +215,7 @@ struct TaskList: View {
             }
         }
         .sheet(item: $editing) { task in
-            TaskEditor(initial: task, isNew: true, taxonomy: taxonomy) { draft in
+            TaskEditor(initial: task, taxonomy: taxonomy) { draft in
                 if model.storeTask(draft) {
                     scope = .open
                     Task { await server.upload(draft) }
@@ -272,8 +304,8 @@ struct TaskList: View {
     }
 
     private func serverRow(_ task: ServerTask) -> some View {
-        NavigationLink(value: task) {
-            if horizontalSizeClass == .regular && !dynamicType.isAccessibilitySize {
+        taskLink(.server(task), value: task) {
+            if !showsSideDetail && horizontalSizeClass == .regular && !dynamicType.isAccessibilitySize {
                 HStack(spacing: 16) {
                     taskTitle(task)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -312,6 +344,31 @@ struct TaskList: View {
         }
     }
 
+    @ViewBuilder
+    private func taskLink<Value: Hashable, Label: View>(
+        _ selection: Selection, value: Value, @ViewBuilder label: () -> Label
+    ) -> some View {
+        if showsSideDetail {
+            Button { selected = selection } label: {
+                label().frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(isSelected(selection) ? Color.accentColor.opacity(0.14) : nil)
+            .accessibilityAddTraits(isSelected(selection) ? .isSelected : [])
+        } else {
+            NavigationLink(value: value, label: label)
+        }
+    }
+
+    private func isSelected(_ selection: Selection) -> Bool {
+        switch (selected, selection) {
+        case (.server(let current)?, .server(let next)): return current.id == next.id
+        case (.local(let current)?, .local(let next)): return current == next
+        default: return false
+        }
+    }
+
     private func taskTitle(_ task: ServerTask) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(task.title)
@@ -340,33 +397,27 @@ struct TaskList: View {
         let task = server.page(for: snapshotScope, filter: filter).tasks.first { $0.id == snapshot.id } ?? snapshot
         return List {
             Section {
-                Text(task.title).font(.title2.weight(.semibold))
-                if task.important { Label("重要", systemImage: "flag.fill").foregroundStyle(.orange) }
                 LabeledContent("状態", value: task.stateLabel)
-                if let category = task.category, !category.isEmpty { LabeledContent("カテゴリ", value: category) }
                 if let owner = task.owner, !owner.isEmpty { LabeledContent("担当", value: owner) }
-                if let day = task.dueDay { LabeledContent("期限", value: day) }
             }
-            if let description = task.description, !description.isEmpty {
-                Section("内容") { Text(description).textSelection(.enabled) }
+            SavedTaskEditor(task: task, taxonomy: taxonomy) {
+                await server.refresh(snapshotScope, filter: filter)
             }
             if !task.completed {
                 Button("空き時間を探して予定に入れる", systemImage: "calendar.badge.plus") { scheduling = task }
             }
-            SavedTaskEditButton(taskID: task.id, taxonomy: taxonomy) {
-                await server.refresh(snapshotScope, filter: filter)
-            }
             if let local = server.links.first(where: { $0.value == task.id })?.key {
-                NavigationLink("端末の通知・作業設定", value: local)
+                taskLink(.local(local), value: local) { Text("端末の通知・作業設定") }
             }
             Link("PC版と同じタスク管理を開く", destination: LIFECOREWebAddress.tasks)
         }
         .navigationTitle("タスク詳細")
         .navigationBarTitleDisplayMode(.inline)
+        .environment(\.timeZone, JapanTime.zone)
     }
 
     private func row(_ task: TaskItem) -> some View {
-        NavigationLink(value: task.id) {
+        taskLink(.local(task.id), value: task.id) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(task.title)
                 HStack {
@@ -384,31 +435,12 @@ struct TaskList: View {
     }
 }
 
-private struct SavedTaskEditButton: View {
-    let taskID: Int
-    let taxonomy: ServerTasks.Taxonomy?
-    let didSave: () async -> Void
-    @Environment(\.dismiss) private var back
-    @State private var showing = false
-    @State private var saved = false
-
-    var body: some View {
-        Button("編集", systemImage: "pencil") { showing = true }
-            .sheet(isPresented: $showing, onDismiss: {
-                if saved { back() }
-            }) {
-                SavedTaskEditor(taskID: taskID, taxonomy: taxonomy) {
-                    await didSave()
-                    saved = true
-                }
-            }
-    }
-}
-
 struct TaskDetail: View {
     @ObservedObject var model: AppModel
     let id: UUID
-    @State private var editing: TaskItem?
+    private enum Field { case title, criteria, deadline, start, important }
+    @State private var field: Field?
+    @State private var draft = TaskItem()
     @State private var confirming = false
 
     var body: some View {
@@ -416,14 +448,22 @@ struct TaskDetail: View {
             if let task = model.tasks.first(where: { $0.id == id }) {
                 List {
                     Section {
-                        Text(task.title).font(.title2.weight(.semibold))
-                        if task.important { Label("重要", systemImage: "flag.fill").foregroundStyle(.orange) }
+                        fieldRow(.title, "タスク名", task.title, task: task) {
+                            TextField("タスク名", text: $draft.title)
+                        }
                         LabeledContent("状態", value: task.phase.label)
-                        if let start = task.scheduled { timeRow("作業開始", date: start) }
-                        if let due = task.due { timeRow("期限", date: due) }
-                    }
-                    if !task.criteria.isEmpty {
-                        Section("完了条件") { Text(task.criteria).textSelection(.enabled) }
+                        fieldRow(.important, "重要", task.important ? "オン" : "オフ", task: task) {
+                            Toggle("重要", isOn: $draft.important)
+                        }
+                        fieldRow(.start, "作業開始", timeLabel(task.scheduled), task: task) {
+                            editableDate("作業開始", value: $draft.scheduled)
+                        }
+                        fieldRow(.deadline, "期限", timeLabel(task.due), task: task) {
+                            editableDate("期限", value: $draft.due)
+                        }
+                        fieldRow(.criteria, "完了条件", task.criteria, task: task) {
+                            TextField("完了条件", text: $draft.criteria, axis: .vertical).lineLimit(2...5)
+                        }
                     }
                     if let id = task.attachmentID, let capture = SharedCapture.read(id) {
                         Section("共有した内容") { CaptureContent(capture: capture) }
@@ -463,22 +503,70 @@ struct TaskDetail: View {
                 } message: {
                     Text(task.criteria)
                 }
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) { Button("編集") { editing = task } }
-                }
             } else {
                 ContentUnavailableView("タスクが見つかりません", systemImage: "checklist")
             }
         }
         .navigationTitle("タスク詳細")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $editing) { task in
-            TaskEditor(initial: task, isNew: false, save: model.save)
+        .environment(\.timeZone, JapanTime.zone)
+    }
+
+    private func timeLabel(_ date: Date?) -> String {
+        date.map { JapanTime.date($0) + " " + JapanTime.clock($0) } ?? "未設定"
+    }
+
+    @ViewBuilder
+    private func fieldRow<Content: View>(_ target: Field, _ title: String, _ value: String, task: TaskItem,
+                                         @ViewBuilder content: () -> Content) -> some View {
+        Button {
+            draft = task
+            field = target
+        } label: {
+            HStack {
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                Text(value.isEmpty ? "未設定" : value).foregroundStyle(.secondary).lineLimit(3)
+                Image(systemName: field == target ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(field != nil)
+        .accessibilityIdentifier("task-device-field-\(target)")
+        if field == target {
+            content()
+            HStack {
+                Button("キャンセル") { field = nil }
+                Spacer()
+                Button("保存") { commit(target) }.fontWeight(.semibold)
+                    .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .buttonStyle(.borderless)
         }
     }
 
-    private func timeRow(_ label: String, date: Date) -> some View {
-        LabeledContent(label, value: JapanTime.date(date) + " " + JapanTime.clock(date))
+    private func commit(_ target: Field) {
+        guard var task = model.tasks.first(where: { $0.id == id }) else { return }
+        switch target {
+        case .title: task.title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .criteria: task.criteria = draft.criteria
+        case .deadline: task.due = draft.due
+        case .start: task.scheduled = draft.scheduled
+        case .important: task.important = draft.important
+        }
+        model.save(task)
+        field = nil
+    }
+
+    @ViewBuilder
+    private func editableDate(_ title: String, value: Binding<Date?>) -> some View {
+        Toggle(title + "を設定", isOn: Binding(
+            get: { value.wrappedValue != nil },
+            set: { value.wrappedValue = $0 ? Date.now.addingTimeInterval(3600) : nil }
+        ))
+        if let date = Binding(value) { DatePicker(title, selection: date) }
     }
 }
 
@@ -486,13 +574,11 @@ private struct TaskEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: TaskItem
     @State private var showDetails = false
-    let isNew: Bool
     let taxonomy: ServerTasks.Taxonomy?
     let save: (TaskItem) -> Void
 
-    init(initial: TaskItem, isNew: Bool, taxonomy: ServerTasks.Taxonomy? = nil, save: @escaping (TaskItem) -> Void) {
+    init(initial: TaskItem, taxonomy: ServerTasks.Taxonomy? = nil, save: @escaping (TaskItem) -> Void) {
         _draft = State(initialValue: initial)
-        self.isNew = isNew
         self.taxonomy = taxonomy
         self.save = save
     }
@@ -507,14 +593,10 @@ private struct TaskEditor: View {
                     Section("共有した内容") { CaptureContent(capture: capture) }
                 }
                 Section {
-                    if isNew {
-                        DisclosureGroup("詳細を追加", isExpanded: $showDetails) { details }
-                    } else {
-                        details
-                    }
+                    DisclosureGroup("詳細を追加", isExpanded: $showDetails) { details }
                 }
             }
-            .navigationTitle(isNew ? "タスクを追加" : "タスクを編集")
+            .navigationTitle("タスクを追加")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }

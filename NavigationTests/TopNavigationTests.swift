@@ -12,7 +12,6 @@ final class TopNavigationTests: XCTestCase {
         let picker = app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch
         XCTAssertTrue(picker.buttons["カレンダー"].waitForExistence(timeout: 10))
         picker.buttons["カレンダー"].tap()
-        if UIDevice.current.userInterfaceIdiom != .phone { return }
 
         let event = app.buttons["calendar-event-layout-wide"]
         XCTAssertTrue(event.waitForExistence(timeout: 10))
@@ -35,13 +34,46 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertLessThanOrEqual(right.frame.maxX, app.frame.maxX)
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "iPhone calendar width and titles"
+        attachment.name = "Calendar width and titles"
         attachment.lifetime = .keepAlways
         add(attachment)
 
         event.tap()
         XCTAssertTrue(app.navigationBars["予定"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["表示幅を確認する"].exists)
+    }
+
+    @MainActor
+    func testTaskOpensBesideTheListAndCanBeEditedFromItsField() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_TASK_DETAIL_FIXTURE"] = "1"
+        app.launch()
+        let picker = app.segmentedControls.containing(.button, identifier: "一覧").firstMatch
+        let tasks = picker.buttons["一覧"]
+        XCTAssertTrue(tasks.waitForExistence(timeout: 10))
+        tasks.tap()
+        let row = app.staticTexts["詳細表示のテストタスク"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        if !row.isHittable { app.swipeUp() }
+        row.tap()
+
+        let field = app.buttons["task-device-field-title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertTrue(row.exists)
+            XCTAssertLessThan(row.frame.midX, field.frame.midX)
+        }
+        field.tap()
+        let name = app.textFields["タスク名"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("更新")
+        app.buttons["保存"].tap()
+        let updated = app.staticTexts.containing(NSPredicate(
+            format: "label CONTAINS %@", "更新"
+        )).firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -73,13 +105,13 @@ final class TopNavigationTests: XCTestCase {
         calendar.tap()
         XCTAssertTrue(calendar.isSelected)
         let isPhone = UIDevice.current.userInterfaceIdiom == .phone
-        let calendarAction = isPhone ? app.buttons.matching(NSPredicate(
+        let calendarAction = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR label == %@", "day-calendar-tasks", "やること"
-        )).firstMatch : app.buttons["今日の予定"]
+        )).firstMatch
         XCTAssertTrue(calendarAction.waitForExistence(timeout: 10))
         XCTAssertTrue(calendarAction.isHittable)
         calendarAction.tap()
-        XCTAssertTrue(app.navigationBars[isPhone ? "やること" : "今日の予定"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["やること"].waitForExistence(timeout: 5))
         app.buttons["閉じる"].tap()
         XCTAssertTrue(tasks.isHittable)
 
