@@ -78,7 +78,9 @@ targets:
     type: app-extension
     platform: iOS
     sources:
-      - Share
+      - path: Share
+        excludes:
+          - LIFECOREShare.entitlements
       - path: Shared/Models.swift
       - path: Shared/SharedCapture.swift
       - Widget/PrivacyInfo.xcprivacy
@@ -86,7 +88,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.yutakaueno.lifecore.share
         TARGETED_DEVICE_FAMILY: "1,2"
-        CODE_SIGN_ENTITLEMENTS: App/LIFECORE.entitlements
+        CODE_SIGN_ENTITLEMENTS: Share/LIFECOREShare.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
     info:
