@@ -24,6 +24,9 @@ struct TaskItem: Codable, Identifiable, Equatable {
     var focusUntil: Date?
     var snoozedUntil: Date?
     var attachmentID: UUID?
+    var category: String?
+    var project: String?
+    var projectID: String?
 
     init(id: UUID = UUID(), title: String = "", criteria: String = "",
          due: Date? = nil, scheduled: Date? = nil, important: Bool = false, phase: Phase = .open) {

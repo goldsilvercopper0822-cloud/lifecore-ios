@@ -87,10 +87,14 @@ enum ServerTasks {
         let priority: String
         let dueDay: String?
         let dueClock: String?
+        let category: String?
+        let project: String?
+        let projectID: String?
 
         enum CodingKeys: String, CodingKey {
             case requestID = "request_id", title, description, priority
             case dueDay = "due_day", dueClock = "due_clock"
+            case category, project, projectID = "project_id"
         }
 
         init(_ task: TaskItem) {
@@ -104,6 +108,9 @@ enum ServerTasks {
             if task.phase != .open { notes.append("端末での状態 " + task.phase.label) }
             description = notes.joined(separator: "\n\n")
             priority = task.important ? "高" : "未設定"
+            category = task.category
+            project = task.project
+            projectID = task.projectID
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.calendar = JapanTime.calendar

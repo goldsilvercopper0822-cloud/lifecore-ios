@@ -59,6 +59,19 @@ final class LIFECORETests: XCTestCase {
         XCTAssertTrue(TaskListScope.completed.includes(completed: true))
     }
 
+    func testTaskCreationKeepsSelectedCategoryAndProjectAfterSavingLocally() throws {
+        var task = TaskItem(title: "確認")
+        task.category = "仕事"
+        task.project = "動画制作"
+        task.projectID = "project-42"
+        let restored = try JSONDecoder().decode(TaskItem.self, from: JSONEncoder().encode(task))
+        let data = try JSONEncoder().encode(ServerTasks.Draft(restored))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(payload["category"] as? String, "仕事")
+        XCTAssertEqual(payload["project"] as? String, "動画制作")
+        XCTAssertEqual(payload["project_id"] as? String, "project-42")
+    }
+
     func testServiceEntryURLsFollowTheirExistingOrigins() throws {
         for service in LIFECOREService.allCases {
             XCTAssertEqual(LIFECOREService.matching(service.home), service)

@@ -37,14 +37,17 @@ struct TaskList: View {
             PriorityGroup(task: $0, urgentBefore: urgentBefore)
         }
         let serverTasks = (usesPriority ? priorityGroup : nil).map { groups[$0] ?? [] } ?? tasks
-        let remaining = model.tasks.filter {
-            scope.includes(completed: $0.phase == .completed)
-                && (!importantOnly || $0.important)
-                && server.links[$0.id] == nil
-                && filter.category.isEmpty && filter.project.isEmpty
-                && (filter.search.isEmpty || $0.title.localizedStandardContains(filter.search))
+        let remaining = model.tasks.filter { task in
+            let taskProject = task.projectID.map { "id:" + $0 } ?? task.project.map { "legacy:" + $0 }
+            return scope.includes(completed: task.phase == .completed)
+                && (!importantOnly || task.important)
+                && server.links[task.id] == nil
+                && (filter.category.isEmpty || filter.category == task.category)
+                && (filter.project.isEmpty || filter.project == taskProject)
+                && (filter.search.isEmpty || [task.title, task.category, task.project]
+                    .compactMap { $0 }.contains { $0.localizedStandardContains(filter.search) })
                 && (!usesPriority || priorityGroup == nil || priorityGroup == PriorityGroup(
-                    important: $0.important, urgent: $0.due.map { $0 < urgentBefore } ?? false
+                    important: task.important, urgent: task.due.map { $0 < urgentBefore } ?? false
                 ))
         }.sorted {
             if $0.important != $1.important { return $0.important }
@@ -170,7 +173,7 @@ struct TaskList: View {
             }
         }
         .sheet(item: $editing) { task in
-            TaskEditor(initial: task, isNew: true) { draft in
+            TaskEditor(initial: task, isNew: true, taxonomy: taxonomy) { draft in
                 if model.storeTask(draft) {
                     scope = .open
                     Task { await server.upload(draft) }
@@ -420,12 +423,15 @@ struct TaskDetail: View {
 private struct TaskEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: TaskItem
+    @State private var showDetails = false
     let isNew: Bool
+    let taxonomy: ServerTasks.Taxonomy?
     let save: (TaskItem) -> Void
 
-    init(initial: TaskItem, isNew: Bool, save: @escaping (TaskItem) -> Void) {
+    init(initial: TaskItem, isNew: Bool, taxonomy: ServerTasks.Taxonomy? = nil, save: @escaping (TaskItem) -> Void) {
         _draft = State(initialValue: initial)
         self.isNew = isNew
+        self.taxonomy = taxonomy
         self.save = save
     }
 
@@ -434,20 +440,16 @@ private struct TaskEditor: View {
             Form {
                 Section {
                     TextField("タスク名", text: $draft.title)
-                    Toggle("重要", isOn: $draft.important)
                 }
                 if let id = draft.attachmentID, let capture = SharedCapture.read(id) {
                     Section("共有した内容") { CaptureContent(capture: capture) }
                 }
-                Section("完了条件") {
-                    TextField("例：資料を送付して送信済みを確認", text: $draft.criteria, axis: .vertical)
-                        .lineLimit(2...5)
-                }
                 Section {
-                    dateFields("作業開始時刻", value: $draft.scheduled)
-                    dateFields("期限", value: $draft.due)
-                } footer: {
-                    if draft.important { Text("重要タスクは、未来の作業開始時刻と期限に通知します。時刻は日本時間です。") }
+                    if isNew {
+                        DisclosureGroup("詳細を追加", isExpanded: $showDetails) { details }
+                    } else {
+                        details
+                    }
                 }
             }
             .navigationTitle(isNew ? "タスクを追加" : "タスクを編集")
@@ -463,6 +465,40 @@ private struct TaskEditor: View {
                     .disabled(draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var details: some View {
+        Toggle("重要", isOn: $draft.important)
+        dateFields("期限", value: $draft.due)
+        if let taxonomy {
+            Picker("カテゴリ", selection: $draft.category) {
+                Text("未設定").tag(nil as String?)
+                ForEach(taxonomy.categories, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            let businesses = Dictionary(grouping: taxonomy.projects, by: \.businessName)
+            Menu {
+                Button("未設定") { draft.project = nil; draft.projectID = nil }
+                ForEach(businesses.keys.sorted(), id: \.self) { business in
+                    Menu(business) {
+                        ForEach(businesses[business] ?? []) { item in
+                            Button(item.title + "（" + item.clientName + "）") {
+                                draft.project = item.title
+                                draft.projectID = item.id
+                            }
+                        }
+                    }
+                }
+            } label: {
+                LabeledContent("事業・案件", value: draft.project ?? "未設定")
+            }
+        }
+        dateFields("作業開始時刻", value: $draft.scheduled)
+        TextField("完了条件", text: $draft.criteria, axis: .vertical).lineLimit(2...5)
+        if draft.important {
+            Text("作業開始時刻と期限に通知します。時刻は日本時間です。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
