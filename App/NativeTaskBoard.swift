@@ -2,65 +2,59 @@ import SwiftUI
 
 struct NativeTaskBoard: View {
     let active: Bool
+    let openWebTasks: () -> Void
 
     @StateObject private var server = ServerTaskListModel()
-    @State private var expanded: Set<ServerWorkState> = [.notStarted, .inProgress]
     @State private var editing: ServerTask?
 
     var body: some View {
         let page = server.page(for: .open)
-        List {
+        VStack(spacing: 12) {
             if let message = page.message {
-                Section {
-                    Text(message).font(.footnote).foregroundStyle(.secondary)
-                    Button("再読み込み") { Task { await server.refresh(.open) } }
-                }
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+                Button("再読み込み") { Task { await server.refresh(.open) } }
             }
             if page.loading && page.tasks.isEmpty {
                 ProgressView("LIFECOREから取得中")
             }
-            ForEach(ServerWorkState.allCases.filter { $0 != .completed }) { state in
-                let tasks = page.tasks.filter { $0.workState == state }
-                Section {
-                    DisclosureGroup(isExpanded: expansion(for: state)) {
-                        if tasks.isEmpty && !page.loading && page.message == nil {
-                            Text("タスクはありません").font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        ForEach(tasks) { task in
-                            VStack(alignment: .leading, spacing: 6) {
-                                NavigationLink(value: task) {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(task.title)
-                                        if let deadline = task.deadlineLabel, !deadline.isEmpty {
-                                            Text(deadline).font(.caption)
-                                                .foregroundStyle(task.isOverdue == true ? Color.red : Color.secondary)
-                                        }
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(ServerWorkState.allCases.filter { $0 != .completed }) { state in
+                        let tasks = page.tasks.filter { $0.workState == state }
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(state.title).font(.headline).accessibilityAddTraits(.isHeader)
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 8) {
+                                    if tasks.isEmpty && !page.loading && page.message == nil {
+                                        Text("タスクはありません").font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                    ForEach(tasks) { task in
+                                        taskCard(task)
                                     }
                                 }
-                                if task.workRevision != nil {
-                                    Button("状態を変更", systemImage: "arrow.triangle.2.circlepath") { editing = task }
-                                        .font(.caption.weight(.semibold))
-                                        .buttonStyle(.bordered)
-                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .padding(.vertical, 2)
                         }
-                    } label: {
-                        Text(state.title).font(.headline)
+                        .padding(12)
+                        .frame(width: 234)
+                        .frame(maxHeight: .infinity)
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                     }
                 }
+                .padding(.horizontal, 12)
             }
+            .accessibilityIdentifier("native-board-columns")
             if page.nextOffset != nil {
                 Button("さらに表示") { Task { await server.loadMore(.open) } }
                     .disabled(page.loading)
             }
         }
+        .padding(.vertical, 8)
         .navigationTitle("ボード")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Link(destination: LIFECOREWebAddress.tasks) {
-                    Label("Web版のタスクを開く", systemImage: "safari")
-                }
+                Button("Web版のタスクを開く", systemImage: "safari", action: openWebTasks)
+                    .accessibilityIdentifier("native-board-web")
             }
         }
         .navigationDestination(for: ServerTask.self) { task in
@@ -81,21 +75,33 @@ struct NativeTaskBoard: View {
         .task(id: active) { if active { await server.refresh(.open) } }
         .refreshable { await server.refresh(.open) }
         .sheet(item: $editing) { task in
-            TaskStateEditor(task: task) { state in
-                if state != .completed { expanded.insert(state) }
+            TaskStateEditor(task: task) { _ in
                 await server.refresh(.open)
             }
         }
     }
 
-    private func expansion(for state: ServerWorkState) -> Binding<Bool> {
-        Binding(
-            get: { expanded.contains(state) },
-            set: { open in
-                if open { expanded.insert(state) }
-                else { expanded.remove(state) }
+    private func taskCard(_ task: ServerTask) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            NavigationLink(value: task) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(task.title).font(.subheadline.weight(.semibold))
+                    if let deadline = task.deadlineLabel, !deadline.isEmpty {
+                        Text(deadline).font(.caption)
+                            .foregroundStyle(task.isOverdue == true ? Color.red : Color.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-        )
+            .buttonStyle(.plain)
+            if task.workRevision != nil {
+                Button("状態を変更", systemImage: "arrow.triangle.2.circlepath") { editing = task }
+                    .font(.caption)
+                    .buttonStyle(.bordered)
+            }
+        }
+        .padding(10)
+        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 

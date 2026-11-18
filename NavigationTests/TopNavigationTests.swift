@@ -170,9 +170,22 @@ final class TopNavigationTests: XCTestCase {
         board.tap()
         XCTAssertTrue(board.isSelected)
         XCTAssertTrue(app.navigationBars["ボード"].waitForExistence(timeout: 5))
-        let waiting = app.descendants(matching: .any).matching(identifier: "返答待ち").firstMatch
-        XCTAssertTrue(waiting.exists)
-        waiting.tap()
+        let columns = app.scrollViews["native-board-columns"]
+        XCTAssertTrue(columns.waitForExistence(timeout: 5))
+        let firstColumn = columns.staticTexts["未着手"]
+        let secondColumn = columns.staticTexts["作業中"]
+        XCTAssertTrue(firstColumn.exists)
+        XCTAssertTrue(secondColumn.exists)
+        XCTAssertLessThan(firstColumn.frame.minX, secondColumn.frame.minX)
+        XCTAssertEqual(firstColumn.frame.minY, secondColumn.frame.minY, accuracy: 2)
+        columns.swipeLeft()
+        app.buttons["native-board-web"].tap()
+        let back = app.buttons["main-web-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(services.buttons["LIFECORE"].isHittable)
+        back.tap()
+        XCTAssertTrue(app.navigationBars["ボード"].waitForExistence(timeout: 5))
         XCTAssertTrue(tasks.isHittable)
 
         tasks.tap()

@@ -41,7 +41,7 @@ struct LIFECOREApp: App {
     @State private var showMenu = false
     @State private var availableWidth: CGFloat = 0
     @State private var mainWeb: LIFECOREWebDestination?
-    @State private var pendingWebPage: MainWebPage?
+    @State private var mainWebPage: MainWebPage?
     @State private var requestedTask: ServerTask?
     @State private var requestedNewTask = false
     @State private var loadingTaskID: Int?
@@ -71,13 +71,23 @@ struct LIFECOREApp: App {
                                 .frame(width: 44, height: 44)
                         }
                         .padding(.leading, 4)
-                        Picker("LIFECORE内の画面を切り替える", selection: $tab) {
-                            ForEach(Tab.allCases, id: \.self) { section in
-                                Text(section.title).tag(section)
+                        if mainWeb != nil {
+                            Button { mainWeb = nil } label: {
+                                Label("戻る", systemImage: "chevron.left")
                             }
+                            .accessibilityIdentifier("main-web-back")
+                            Spacer()
+                            Text(mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
+                            Spacer()
+                        } else {
+                            Picker("LIFECORE内の画面を切り替える", selection: $tab) {
+                                ForEach(Tab.allCases, id: \.self) { section in
+                                    Text(section.title).tag(section)
+                                }
+                            }
+                            .accessibilityIdentifier("lifecore-section-picker")
+                            .modifier(TopPickerStyle(maxWidth: 360))
                         }
-                        .accessibilityIdentifier("lifecore-section-picker")
-                        .modifier(TopPickerStyle(maxWidth: 360))
                     }
                     .background(.bar)
                 }
@@ -112,31 +122,13 @@ struct LIFECOREApp: App {
                         }
                 }
             }
-            .sheet(isPresented: $showMenu, onDismiss: {
-                if let pendingWebPage {
-                    self.pendingWebPage = nil
-                    openWebPage(pendingWebPage)
-                }
-            }) {
+            .sheet(isPresented: $showMenu) {
                 NavigationStack {
                     appMenu
                         .navigationTitle("メニュー")
                         .toolbar {
                             ToolbarItem(placement: .cancellationAction) {
                                 Button("閉じる") { showMenu = false }
-                            }
-                        }
-                }
-            }
-            .sheet(item: $mainWeb) { destination in
-                NavigationStack {
-                    LIFECOREWebScreen(service: .main, destination: destination, isVisible: true,
-                                      openService: openService, openSection: openSection)
-                        .navigationTitle("LIFECORE Web版")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("閉じる") { mainWeb = nil }
                             }
                         }
                 }
@@ -182,11 +174,18 @@ struct LIFECOREApp: App {
                     ForEach(Tab.allCases, id: \.self) { section in
                         if section == tab || visitedTabs.contains(section) {
                             content(for: section)
-                                .zIndex(section == tab ? 1 : 0)
-                                .opacity(section == tab ? 1 : 0)
-                                .allowsHitTesting(section == tab)
-                                .accessibilityHidden(section != tab)
+                                .zIndex(section == tab && mainWeb == nil ? 1 : 0)
+                                .opacity(section == tab && mainWeb == nil ? 1 : 0)
+                                .allowsHitTesting(section == tab && mainWeb == nil)
+                                .accessibilityHidden(section != tab || mainWeb != nil)
                         }
+                    }
+                    if let mainWeb {
+                        LIFECOREWebScreen(service: .main, destination: mainWeb, isVisible: service == .main,
+                                          openService: openService, openSection: openSection)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(uiColor: .systemBackground))
+                            .zIndex(2)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -205,11 +204,12 @@ struct LIFECOREApp: App {
         MainAppMenu(items: [
             .init(title: "タスクを追加", icon: "plus.circle", selected: false, action: openTaskCreation)
         ] + Tab.allCases.map { section in
-            .init(title: section.title, icon: section.icon, selected: section == tab) {
+            .init(title: section.title, icon: section.icon, selected: section == tab && mainWeb == nil) {
                 showMenu = false
+                mainWeb = nil
                 tab = section
             }
-        }, openWeb: openWebPage)
+        }, selectedWeb: mainWeb == nil ? nil : mainWebPage, openWeb: openWebPage)
     }
 
     private func webScreen(_ entry: LIFECOREService) -> some View {
@@ -220,6 +220,7 @@ struct LIFECOREApp: App {
 
     private func openService(_ entry: LIFECOREService, url: URL) {
         if entry == .main {
+            mainWebPage = nil
             mainWeb = LIFECOREWebDestination(url: url)
             service = .main
             return
@@ -230,12 +231,9 @@ struct LIFECOREApp: App {
     }
 
     private func openWebPage(_ page: MainWebPage) {
-        if showMenu {
-            pendingWebPage = page
-            showMenu = false
-        } else {
-            mainWeb = LIFECOREWebDestination(url: page.url)
-        }
+        showMenu = false
+        mainWebPage = page
+        mainWeb = LIFECOREWebDestination(url: page.url)
     }
 
     @ViewBuilder
@@ -243,19 +241,21 @@ struct LIFECOREApp: App {
         switch section {
         case .home:
             NavigationStack {
-                NativeHome(active: service == .main && tab == .home,
+                NativeHome(active: service == .main && mainWeb == nil && tab == .home,
                            openTask: openServerTask, openTasks: { openSection(.tasks) },
                            openCalendar: { openSection(.calendar) }, addTask: openTaskCreation, openWeb: openWebPage)
             }
         case .today:
-            DayCalendar(model: model, active: service == .main && tab == .today)
+            DayCalendar(model: model, active: service == .main && mainWeb == nil && tab == .today)
         case .board:
             NavigationStack {
-                NativeTaskBoard(active: service == .main && tab == .board)
+                NativeTaskBoard(active: service == .main && mainWeb == nil && tab == .board) {
+                    openWebPage(.taskManagement)
+                }
             }
         case .tasks:
             NavigationStack(path: $taskPath) {
-                TaskList(model: model, active: service == .main && tab == .tasks,
+                TaskList(model: model, active: service == .main && mainWeb == nil && tab == .tasks,
                          requestedTask: $requestedTask, requestedNewTask: $requestedNewTask) {
                     openWebPage(.taskManagement)
                 }

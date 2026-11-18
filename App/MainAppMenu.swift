@@ -52,6 +52,7 @@ struct MainAppMenu: View {
     }
 
     let items: [Item]
+    let selectedWeb: MainWebPage?
     let openWeb: (MainWebPage) -> Void
 
     var body: some View {
@@ -74,6 +75,9 @@ struct MainAppMenu: View {
                     Button { openWeb(page) } label: {
                         Label(page.title, systemImage: page.icon)
                     }
+                    .accessibilityIdentifier("main-web-\(page.rawValue)")
+                    .listRowBackground(selectedWeb == page ? Color.accentColor.opacity(0.12) : nil)
+                    .accessibilityAddTraits(selectedWeb == page ? .isSelected : [])
                 }
             }
         }
