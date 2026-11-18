@@ -197,7 +197,7 @@ struct CalendarWorkDrag: ViewModifier {
     let item: ScheduleItem
 
     func body(content: Content) -> some View {
-        if Self.taskID(item) != nil {
+        if Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item) {
             content.draggable("lifecore-calendar-move:" + item.id)
         } else {
             content

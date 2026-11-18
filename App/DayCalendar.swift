@@ -23,6 +23,13 @@ struct DayCalendar: View {
     @State private var displayedEvent: ScheduleItem?
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
+    @State private var googlePlacement: GooglePlacement?
+
+    private struct GooglePlacement: Identifiable {
+        let item: ScheduleItem
+        let start: Date
+        var id: String { item.id }
+    }
     @Environment(\.horizontalSizeClass) private var widthClass
 
     private struct DropPlacement: Identifiable {
@@ -159,6 +166,19 @@ struct DayCalendar: View {
                 }
             }
         }
+        .sheet(item: $googlePlacement) { selection in
+            NavigationStack {
+                GoogleCalendarMove(item: selection.item, start: selection.start) { saved in
+                    googlePlacement = nil
+                    refreshAfterSave(saved)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる") { googlePlacement = nil }
+                    }
+                }
+            }
+        }
         .sheet(isPresented: $showConnection) {
             NavigationStack {
                 TodayScreen(model: model)
@@ -188,6 +208,18 @@ struct DayCalendar: View {
                             }
                         }
                         .accessibilityHint("開始・終了日時を変更")
+                    } else if GoogleCalendarMove.canOffer(event) {
+                        NavigationLink {
+                            GoogleCalendarMove(item: event, start: event.start) { saved in
+                                displayedEvent = nil
+                                refreshAfterSave(saved)
+                            }
+                        } label: {
+                            VStack(spacing: 9) {
+                                LabeledContent("開始", value: dateAndTime(event.start))
+                                LabeledContent("終了", value: dateAndTime(event.end))
+                            }
+                        }
                     } else {
                         LabeledContent("開始", value: event.allDay ? JapanTime.date(event.start) : dateAndTime(event.start))
                         if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
@@ -249,12 +281,18 @@ struct DayCalendar: View {
     }
 
     private func placeDroppedTask(_ value: String, on start: Date) -> Bool {
-        guard placement == nil, !loading else { return false }
+        guard placement == nil, googlePlacement == nil, !loading else { return false }
         let parts = value.split(separator: ":", maxSplits: 1)
         guard parts.count == 2 else { return false }
         if parts[0] == "lifecore-calendar-new",
            let id = Int(parts[1]), let task = localFeed?.unscheduled.first(where: { $0.id == id }) {
             placement = .init(task: task, start: start, original: nil)
+            return true
+        }
+        if parts[0] == "lifecore-calendar-move",
+           let original = googleEvents.first(where: { $0.id == String(parts[1]) }),
+           GoogleCalendarMove.canOffer(original), original.start != start {
+            googlePlacement = .init(item: original, start: start)
             return true
         }
         guard parts[0] == "lifecore-calendar-move",

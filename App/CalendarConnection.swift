@@ -99,11 +99,14 @@ enum CalendarConnection {
             struct Event: Decodable {
                 let id: String
                 let summary: String?
+                let etag: String?
+                let recurringEventId: String?
                 let start: Boundary
                 let end: Boundary
             }
 
             let items: [Event]
+            let calendar_id: String?
         }
 
         guard let result = try? JSONDecoder().decode(Result.self, from: data) else { throw Failure.invalidData }
@@ -114,7 +117,9 @@ enum CalendarConnection {
             }
             guard seen.insert(event.id).inserted else { return nil }
             return ScheduleItem(id: event.id, title: event.summary ?? "無題の予定", start: start,
-                                end: max(end, start.addingTimeInterval(1)), allDay: event.start.date != nil)
+                                end: max(end, start.addingTimeInterval(1)), allDay: event.start.date != nil,
+                                googleCalendar: event.recurringEventId == nil ? result.calendar_id : nil,
+                                googleETag: event.etag)
         }
         return items
     }
