@@ -3,6 +3,24 @@ import UIKit
 
 final class TopNavigationTests: XCTestCase {
     @MainActor
+    func testMainHomeAndNotificationsOpenWithoutWebView() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_NATIVE_HOME_FIXTURE"] = "1"
+        app.launch()
+
+        XCTAssertTrue(app.navigationBars["今の行動"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["native-home-task-42"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.webViews.count, 0)
+        let notices = app.buttons["native-home-inbox"]
+        XCTAssertTrue(notices.exists)
+        notices.tap()
+        XCTAssertTrue(app.navigationBars["通知"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["ネイティブの確認通知"].exists)
+        XCTAssertEqual(app.webViews.count, 0)
+    }
+
+    @MainActor
     func testCalendarUsesTheScreenWidthAndShowsEventTitles() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -110,7 +128,6 @@ final class TopNavigationTests: XCTestCase {
 
         calendar.tap()
         XCTAssertTrue(calendar.isSelected)
-        let isPhone = UIDevice.current.userInterfaceIdiom == .phone
         let calendarAction = app.buttons.matching(NSPredicate(
             format: "identifier == %@ OR label == %@", "day-calendar-tasks", "やること"
         )).firstMatch
@@ -123,12 +140,10 @@ final class TopNavigationTests: XCTestCase {
 
         board.tap()
         XCTAssertTrue(board.isSelected)
-        if isPhone {
-            XCTAssertTrue(app.navigationBars["ボード"].waitForExistence(timeout: 5))
-            let waiting = app.descendants(matching: .any).matching(identifier: "返答待ち").firstMatch
-            XCTAssertTrue(waiting.exists)
-            waiting.tap()
-        }
+        XCTAssertTrue(app.navigationBars["ボード"].waitForExistence(timeout: 5))
+        let waiting = app.descendants(matching: .any).matching(identifier: "返答待ち").firstMatch
+        XCTAssertTrue(waiting.exists)
+        waiting.tap()
         XCTAssertTrue(tasks.isHittable)
 
         tasks.tap()

@@ -5,6 +5,8 @@ struct TaskList: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @ObservedObject var model: AppModel
     let active: Bool
+    @Binding var requestedTask: ServerTask?
+    @Binding var requestedNewTask: Bool
     let openFullTaskScreen: () -> Void
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: TaskItem?
@@ -20,6 +22,7 @@ struct TaskList: View {
     @State private var completionError: String?
     @State private var scheduling: ServerTask?
     @State private var selected: Selection?
+    @State private var navigatedRequest: ServerTask?
 
     private enum Selection: Hashable {
         case server(ServerTask)
@@ -201,6 +204,21 @@ struct TaskList: View {
         .task(id: active) { if active { await loadTaxonomy() } }
         .navigationDestination(for: ServerTask.self) { task in
             serverDetail(task, filter: filter)
+        }
+        .navigationDestination(item: $navigatedRequest) { task in
+            serverDetail(task, filter: filter)
+        }
+        .onChange(of: requestedTask, initial: true) { _, newTask in
+            guard let newTask else { return }
+            if showsSideDetail { selected = .server(newTask) }
+            else { navigatedRequest = newTask }
+            requestedTask = nil
+        }
+        .onChange(of: requestedNewTask, initial: true) { _, requested in
+            if requested {
+                requestedNewTask = false
+                editing = TaskItem()
+            }
         }
         .alert("完了にできませんでした", isPresented: Binding(
             get: { completionError != nil },

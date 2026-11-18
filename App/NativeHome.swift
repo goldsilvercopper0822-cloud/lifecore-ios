@@ -1,0 +1,334 @@
+import SwiftUI
+
+enum HomeData {
+    struct Task: Decodable, Identifiable {
+        let taskId: Int
+        let title: String
+        let dueDay: String?
+        let dueClock: String?
+        let stateLabel: String?
+        let signature: String?
+        let reasons: [String]?
+        var id: Int { taskId }
+    }
+
+    struct Timer: Decodable {
+        let id: String
+        let taskId: Int
+        let taskTitle: String
+        let status: String
+        let revision: Int
+        let workSeconds: Int
+    }
+
+    struct Deadlines: Decodable {
+        let items: [Task]
+        let overdueItems: [Task]
+    }
+
+    struct Snapshot: Decodable {
+        let tasks: [Task]
+        let queueCount: Int
+        let timer: Timer?
+        let timerEditable: Bool
+        let todayDeadlines50: Deadlines?
+    }
+
+    struct Inbox: Decodable {
+        struct Notice: Decodable, Identifiable {
+            let id: String
+            let title: String
+            let message: String?
+            let read: Bool
+            let taskId: Int?
+        }
+
+        let items: [Notice]
+        let unread: Int
+    }
+
+    enum WorkAction: String {
+        case pause, resume, finish
+    }
+
+    static func snapshot() async throws -> Snapshot {
+        try await ServerTasks.send(path: "/api/now-action/state")
+    }
+
+    static func inbox() async throws -> Inbox {
+        try await ServerTasks.send(path: "/api/notification-inbox")
+    }
+
+    static func start(_ task: Task, requestID: UUID) async throws -> Timer {
+        guard let signature = task.signature else { throw ServerTasks.Failure.invalidResponse }
+        return try await ServerTasks.send(
+            path: "/api/now-action/start", method: "POST",
+            body: JSONSerialization.data(withJSONObject: [
+                "request_id": requestID.uuidString, "task_id": task.id, "expected_signature": signature
+            ])
+        )
+    }
+
+    static func change(_ timer: Timer, action: WorkAction, requestID: UUID) async throws -> Timer {
+        try await ServerTasks.send(
+            path: "/api/now-action/change", method: "POST",
+            body: JSONSerialization.data(withJSONObject: [
+                "request_id": requestID.uuidString, "session_id": timer.id,
+                "expected_revision": timer.revision, "action": action.rawValue, "result": "continue"
+            ])
+        )
+    }
+}
+
+struct NativeHome: View {
+    let active: Bool
+    let openTask: (Int) -> Void
+    let openTasks: () -> Void
+    let openCalendar: () -> Void
+    let addTask: () -> Void
+    let openWeb: (MainWebPage) -> Void
+
+    @State private var snapshot: HomeData.Snapshot?
+    @State private var inbox: HomeData.Inbox?
+    @State private var loading = false
+    @State private var inboxLoading = false
+    @State private var loadError: String?
+    @State private var inboxError: String?
+    @State private var actionError: String?
+    @State private var showInbox = false
+    @State private var working = false
+    @State private var requestIDs: [String: UUID] = [:]
+    @State private var confirmFinish = false
+
+    var body: some View {
+        List {
+            Section {
+                Button("タスクを追加", systemImage: "plus.circle", action: addTask)
+                Button("タスク一覧", systemImage: "checklist", action: openTasks)
+                Button("カレンダー", systemImage: "calendar", action: openCalendar)
+                Button("入力する（Web版）", systemImage: "square.and.pencil") { openWeb(.input) }
+                if let snapshot {
+                    Button("確認待ち \(snapshot.queueCount)件（Web版）", systemImage: "tray") { openWeb(.review) }
+                }
+            }
+
+            if let snapshot {
+                if let timer = snapshot.timer {
+                    Section("計測中の作業") {
+                        Button(timer.taskTitle) { openTask(timer.taskId) }
+                        LabeledContent("計測済み", value: elapsed(timer.workSeconds))
+                        if snapshot.timerEditable && !working {
+                            if timer.status == "running" {
+                                Button("一時停止", systemImage: "pause") { updateTimer(timer, .pause) }
+                            } else if timer.status == "paused" || timer.status == "break" {
+                                Button("再開", systemImage: "play") { updateTimer(timer, .resume) }
+                            }
+                            Button("計測を終了", systemImage: "stop.circle") { confirmFinish = true }
+                        }
+                    }
+                }
+                Section("今取り組めること") {
+                    if snapshot.tasks.isEmpty { Text("今開始できる候補はありません").foregroundStyle(.secondary) }
+                    ForEach(snapshot.tasks) { item in
+                        taskRow(item)
+                        if snapshot.timer == nil, let signature = item.signature, !signature.isEmpty {
+                            Button("計測して始める", systemImage: "play.circle") { start(item) }
+                                .disabled(working || loadError != nil)
+                        }
+                    }
+                }
+                if let deadlines = snapshot.todayDeadlines50 {
+                    Section("今日が期限") {
+                        if deadlines.items.isEmpty { Text("今日が期限のタスクはありません").foregroundStyle(.secondary) }
+                        ForEach(deadlines.items) { taskRow($0) }
+                    }
+                    if !deadlines.overdueItems.isEmpty {
+                        Section("期限超過") { ForEach(deadlines.overdueItems) { taskRow($0) } }
+                    }
+                }
+            }
+            if loading || working { ProgressView(working ? "保存中" : "読み込み中") }
+            if let loadError {
+                Section {
+                    Text(loadError).foregroundStyle(.secondary)
+                    Button("再読み込み", systemImage: "arrow.clockwise") { Task { await refresh() } }
+                }
+            }
+            if let actionError { Section { Text(actionError).foregroundStyle(.red) } }
+        }
+        .listStyle(.insetGrouped)
+        .accessibilityIdentifier("native-home")
+        .navigationTitle("今の行動")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button { showInbox = true } label: {
+                    Label(inbox.map { "通知 \($0.unread)件" } ?? "通知", systemImage: "bell")
+                }
+                .accessibilityIdentifier("native-home-inbox")
+            }
+            ToolbarItem(placement: .secondaryAction) {
+                Button("更新", systemImage: "arrow.clockwise") { Task { await refresh() } }
+            }
+        }
+        .refreshable { await refresh() }
+        .task(id: active) { if active { await refresh() } }
+        .sheet(isPresented: $showInbox) { inboxSheet }
+        .confirmationDialog("計測を終了しますか？", isPresented: $confirmFinish) {
+            Button("タスクは未完了のまま計測を終了") {
+                if let timer = snapshot?.timer { updateTimer(timer, .finish) }
+            }
+        }
+    }
+
+    private func taskRow(_ task: HomeData.Task) -> some View {
+        Button { openTask(task.id) } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(task.title).foregroundStyle(.primary)
+                    if let note = task.dueClock ?? task.dueDay ?? task.stateLabel {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("native-home-task-\(task.id)")
+    }
+
+    private func elapsed(_ seconds: Int) -> String {
+        let value = max(0, seconds)
+        return String(format: "%d:%02d:%02d", value / 3600, value / 60 % 60, value % 60)
+    }
+
+    private var inboxSheet: some View {
+        NavigationStack {
+            List {
+                if let inbox {
+                    if inbox.items.isEmpty { Text("通知はありません").foregroundStyle(.secondary) }
+                    ForEach(inbox.items) { notice in
+                        if let id = notice.taskId, id > 0 {
+                            Button {
+                                showInbox = false
+                                openTask(id)
+                            } label: { noticeRow(notice) }
+                            .buttonStyle(.plain)
+                        } else {
+                            noticeRow(notice)
+                        }
+                    }
+                }
+                if inboxLoading { ProgressView("通知を取得中") }
+                if let inboxError {
+                    Text(inboxError).foregroundStyle(.secondary)
+                    Button("再読み込み") { Task { await refreshInbox() } }
+                }
+            }
+            .navigationTitle("通知")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showInbox = false } }
+            }
+            .refreshable { await refreshInbox() }
+            .task { await refreshInbox() }
+        }
+    }
+
+    private func noticeRow(_ notice: HomeData.Inbox.Notice) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label(notice.title, systemImage: notice.read ? "bell" : "bell.badge")
+                .foregroundStyle(.primary)
+            if let message = notice.message, !message.isEmpty {
+                Text(message).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func refresh() async {
+        async let notices: Void = refreshInbox()
+        await refreshSnapshot()
+        await notices
+    }
+
+    private func refreshSnapshot() async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_NATIVE_HOME_FIXTURE"] == "1" {
+            let example = HomeData.Task(taskId: 42, title: "ネイティブの確認タスク", dueDay: nil, dueClock: "18:00",
+                                        stateLabel: "未着手", signature: nil, reasons: nil)
+            snapshot = .init(tasks: [], queueCount: 2, timer: nil, timerEditable: false,
+                             todayDeadlines50: .init(items: [example], overdueItems: []))
+            return
+        }
+        #endif
+        do {
+            let data = try await HomeData.snapshot()
+            try Task.checkCancellation()
+            snapshot = data
+            loadError = nil
+        } catch {
+            if !Task.isCancelled { loadError = error.localizedDescription }
+        }
+    }
+
+    private func refreshInbox() async {
+        guard !inboxLoading else { return }
+        inboxLoading = true
+        defer { inboxLoading = false }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_NATIVE_HOME_FIXTURE"] == "1" {
+            inbox = .init(items: [.init(id: "fixture", title: "ネイティブの確認通知", message: nil,
+                                        read: false, taskId: nil)], unread: 1)
+            return
+        }
+        #endif
+        do {
+            let data = try await HomeData.inbox()
+            try Task.checkCancellation()
+            inbox = data
+            inboxError = nil
+        } catch {
+            if !Task.isCancelled { inboxError = error.localizedDescription }
+        }
+    }
+
+    private func start(_ task: HomeData.Task) {
+        let key = "start:\(task.id):\(task.signature ?? "")"
+        perform(key: key) { try await HomeData.start(task, requestID: $0) }
+    }
+
+    private func updateTimer(_ timer: HomeData.Timer, _ action: HomeData.WorkAction) {
+        let key = "\(timer.id):\(timer.revision):\(action.rawValue)"
+        perform(key: key) { try await HomeData.change(timer, action: action, requestID: $0) }
+    }
+
+    private func perform(key: String, _ operation: @escaping (UUID) async throws -> HomeData.Timer) {
+        guard !working else { return }
+        working = true
+        actionError = nil
+        let requestID = requestIDs[key] ?? UUID()
+        requestIDs[key] = requestID
+        Task {
+            defer { working = false }
+            do {
+                let timer = try await operation(requestID)
+                requestIDs.removeValue(forKey: key)
+                // Show the accepted result even if refreshing unrelated data fails.
+                if let current = snapshot {
+                    snapshot = .init(tasks: current.tasks, queueCount: current.queueCount,
+                                     timer: timer.status == "finished" ? nil : timer,
+                                     timerEditable: true, todayDeadlines50: current.todayDeadlines50)
+                }
+            } catch {
+                actionError = error.localizedDescription
+            }
+            await refreshSnapshot()
+        }
+    }
+}
