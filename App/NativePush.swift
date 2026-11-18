@@ -5,6 +5,7 @@ import Security
 @MainActor
 final class NativePush: ObservableObject {
     static let shared = NativePush()
+    @Published private(set) var serverStatus = "サーバーの通知設定を確認中です。"
     @Published var status = "通知の登録状態を確認してください。"
     @Published private(set) var registered = false
     @Published private(set) var busy = false
@@ -29,6 +30,13 @@ final class NativePush: ObservableObject {
     }
 
     func refreshRegistration() async {
+        struct ServerStatus: Decodable { let ready: Bool }
+        do {
+            let result: ServerStatus = try await request("/status", method: "GET")
+            serverStatus = result.ready ? "サーバーの通知配信設定は準備できています。" : "サーバーのApple通知設定は準備中です。"
+        } catch {
+            serverStatus = error.localizedDescription
+        }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else {
             status = "端末の設定でLIFECOREの通知を許可してください。"
@@ -235,6 +243,7 @@ struct NativePushSettings: View {
             Form {
                 Section("iPhone・iPadの通知") {
                     Text(push.status)
+                    Text(push.serverStatus).font(.footnote).foregroundStyle(.secondary)
                     Button("通知を許可・再確認") { Task { await push.authorize() } }
                     Link("端末の通知設定を開く", destination: URL(string: UIApplication.openSettingsURLString)!)
                 }
