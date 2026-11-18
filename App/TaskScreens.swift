@@ -436,6 +436,7 @@ struct TaskList: View {
             }
             .padding(.vertical, 2)
         }
+        .accessibilityIdentifier("task-device-list-\(task.id)")
     }
 }
 

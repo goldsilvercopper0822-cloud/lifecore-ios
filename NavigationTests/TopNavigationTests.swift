@@ -53,9 +53,15 @@ final class TopNavigationTests: XCTestCase {
         let tasks = picker.buttons["一覧"]
         XCTAssertTrue(tasks.waitForExistence(timeout: 10))
         tasks.tap()
-        let row = app.staticTexts["詳細表示のテストタスク"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 10))
-        if !row.isHittable { app.swipeUp() }
+        let row = app.descendants(matching: .any).matching(
+            identifier: "task-device-list-00000000-0000-0000-0000-000000000001"
+        ).firstMatch
+        if !row.waitForExistence(timeout: 3) || !row.isHittable {
+            let list = app.collectionViews.firstMatch
+            if list.exists { list.swipeUp() } else { app.swipeUp() }
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.isHittable)
         row.tap()
 
         let field = app.buttons["task-device-field-title"]
@@ -70,8 +76,8 @@ final class TopNavigationTests: XCTestCase {
         name.tap()
         name.typeText("更新")
         app.buttons["保存"].tap()
-        let updated = app.staticTexts.containing(NSPredicate(
-            format: "label CONTAINS %@", "更新"
+        let updated = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label CONTAINS %@", "task-device-field-title", "更新"
         )).firstMatch
         XCTAssertTrue(updated.waitForExistence(timeout: 5))
     }

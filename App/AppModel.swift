@@ -26,7 +26,8 @@ final class AppModel: ObservableObject {
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.environment["LIFECORE_TASK_DETAIL_FIXTURE"] == "1" {
-            tasks = [TaskItem(title: "詳細表示のテストタスク")]
+            let fixtureID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+            tasks = [TaskItem(id: fixtureID, title: "詳細表示のテストタスク")]
             return
         }
         #endif
