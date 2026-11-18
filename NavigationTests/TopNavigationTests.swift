@@ -53,7 +53,7 @@ final class TopNavigationTests: XCTestCase {
         let tasks = picker.buttons["一覧"]
         XCTAssertTrue(tasks.waitForExistence(timeout: 10))
         tasks.tap()
-        let row = app.staticTexts["詳細表示のテストタスク"]
+        let row = app.staticTexts["詳細表示のテストタスク"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         if !row.isHittable { app.swipeUp() }
         row.tap()

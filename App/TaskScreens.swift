@@ -5,6 +5,7 @@ struct TaskList: View {
     @Environment(\.dynamicTypeSize) private var dynamicType
     @ObservedObject var model: AppModel
     let active: Bool
+    let openFullTaskScreen: () -> Void
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: TaskItem?
     @State private var importantOnly = false
@@ -210,6 +211,9 @@ struct TaskList: View {
             Text(completionError ?? "")
         }
         .toolbar {
+            ToolbarItem(placement: .secondaryAction) {
+                Button("タスク管理", systemImage: "list.bullet.rectangle", action: openFullTaskScreen)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("タスクを追加", systemImage: "plus") { editing = TaskItem() }
             }

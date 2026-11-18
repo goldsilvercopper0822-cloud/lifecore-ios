@@ -228,7 +228,7 @@ struct SavedTaskEditor: View {
             guard receipt.id == self.task.id else { throw ServerTasks.Failure.invalidResponse }
             await didSave()
             field = nil
-            snapshot = nil
+            self.snapshot = nil
             await load()
         } catch let failure as ServerTasks.Failure {
             if case .conflict = failure { needsReload = true }

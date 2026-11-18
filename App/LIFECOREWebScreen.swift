@@ -158,13 +158,14 @@ private struct LIFECOREWebView: UIViewRepresentable {
                 const { hostname, pathname } = window.location;
                 if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html") return;
                 const currentPanel = "\(panel?.section.rawValue ?? "")";
-                const section = value => value !== currentPanel && (value === "tasks" || value === "calendar");
+                const section = value => value === "calendar" && value !== currentPanel;
                 const open = value => window.webkit.messageHandlers.openSection.postMessage(value);
                 document.addEventListener("click", event => {
                     if (!(event.target instanceof Element)) return;
                     const entry = event.target.closest("[data-nav], #dashboard-tasks-all");
                     const target = entry?.id === "dashboard-tasks-all" ? "tasks" : entry?.dataset.nav;
-                    if (!section(target)) return;
+                    const dashboardShortcut = entry?.id === "dashboard-tasks-all" && currentPanel !== "tasks";
+                    if (!dashboardShortcut && !section(target)) return;
                     event.preventDefault();
                     event.stopImmediatePropagation();
                     open(target);
