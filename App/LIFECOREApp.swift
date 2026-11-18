@@ -144,8 +144,15 @@ struct LIFECOREApp: App {
                 open(route)
                 inbox.route = nil
             }
+            .onChange(of: inbox.notificationID, initial: true) { _, identifier in
+                guard identifier != nil else { return }
+                service = .main
+                mainWeb = nil
+                tab = .home
+            }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                await NativePush.shared.refreshRegistration()
                 model.refreshCaptures()
                 model.reconcileReminders()
                 model.syncWatch()

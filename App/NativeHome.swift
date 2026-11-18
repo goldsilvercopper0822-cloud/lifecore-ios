@@ -97,6 +97,8 @@ struct NativeHome: View {
     @State private var inboxError: String?
     @State private var actionError: String?
     @State private var showInbox = false
+    @ObservedObject private var pushRoute = NotificationRouter.sharedRoute
+    @State private var showPushSettings = false
     @State private var working = false
     @State private var requestIDs: [String: UUID] = [:]
     @State private var confirmFinish = false
@@ -142,6 +144,18 @@ struct NativeHome: View {
         .refreshable { await refresh() }
         .task(id: active) { if active { await refresh() } }
         .sheet(isPresented: $showInbox) { inboxSheet }
+        .onChange(of: pushRoute.notificationID, initial: true) { _, identifier in
+            if active, identifier != nil {
+                showInbox = true
+                pushRoute.notificationID = nil
+            }
+        }
+        .onChange(of: active) { _, current in
+            if current, pushRoute.notificationID != nil {
+                showInbox = true
+                pushRoute.notificationID = nil
+            }
+        }
         .confirmationDialog("タスクを完了しますか？", isPresented: Binding(
             get: { completion != nil }, set: { if !$0 { completion = nil } }
         ), titleVisibility: .visible, presenting: completion) { task in
@@ -304,6 +318,11 @@ struct NativeHome: View {
     private var inboxSheet: some View {
         NavigationStack {
             List {
+                Section {
+                    Button("iPhoneの通知設定", systemImage: "bell.badge") {
+                        showPushSettings = true
+                    }
+                }
                 if let inbox {
                     if inbox.items.isEmpty { Text("通知はありません").foregroundStyle(.secondary) }
                     ForEach(inbox.items) { notice in
@@ -332,6 +351,7 @@ struct NativeHome: View {
             .refreshable { await refreshInbox() }
             .task { await refreshInbox() }
         }
+        .sheet(isPresented: $showPushSettings) { NativePushSettings() }
     }
 
     private func noticeRow(_ notice: HomeData.Inbox.Notice) -> some View {

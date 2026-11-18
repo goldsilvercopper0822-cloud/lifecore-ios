@@ -26,6 +26,17 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
         return true
     }
 
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+        Task { @MainActor in await NativePush.shared.receivedToken(token) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in
+            NativePush.shared.status = "Appleへの端末登録ができませんでした。通信状態を確認して再試行してください。"
+        }
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
@@ -37,6 +48,11 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
+        let payload = response.notification.request.content.userInfo
+        if let notificationID = payload["notification_id"] as? String, !notificationID.isEmpty {
+            await MainActor.run { Self.sharedRoute.notificationID = notificationID }
+            return
+        }
         guard let value = response.notification.request.content.userInfo["taskID"] as? String,
               let id = UUID(uuidString: value) else { return }
         let action = response.actionIdentifier
@@ -63,6 +79,7 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
 @MainActor
 final class RouteInbox: ObservableObject {
     @Published var route: AppRoute?
+    @Published var notificationID: String?
 }
 
 actor ImportantNotifications {
