@@ -72,6 +72,17 @@ final class LIFECORETests: XCTestCase {
         XCTAssertEqual(payload["project_id"] as? String, "project-42")
     }
 
+    func testScheduleSuggestionsSkipPastTimesAndOverlappingEvents() throws {
+        let day = try XCTUnwrap(JapanTime.day("2026-11-18"))
+        let occupied = ScheduleItem(id: "busy", title: "作業", start: day.addingTimeInterval(9 * 3600),
+                                    end: day.addingTimeInterval(10 * 3600), allDay: false)
+        let now = day.addingTimeInterval(8 * 3600 + 35 * 60)
+        let slots = SchedulePlacement.availableTimes(on: day, duration: 30 * 60, items: [occupied], now: now)
+        XCTAssertEqual(slots.first, occupied.end)
+        XCTAssertEqual(slots.count, 6)
+        XCTAssertTrue(slots.allSatisfy { $0 >= occupied.end })
+    }
+
     func testServiceEntryURLsFollowTheirExistingOrigins() throws {
         for service in LIFECOREService.allCases {
             XCTAssertEqual(LIFECOREService.matching(service.home), service)

@@ -260,7 +260,7 @@ private struct CalendarTaskSheet: View {
     }
 }
 
-private struct SchedulePlacement: View {
+struct SchedulePlacement: View {
     let task: TaskPlanning.UnscheduledTask
     let didSave: (Date) -> Void
 
@@ -269,6 +269,9 @@ private struct SchedulePlacement: View {
     @State private var detail: TaskPlanning.Detail?
     @State private var saving = false
     @State private var error: String?
+    @State private var availability: [ScheduleItem]?
+    @State private var availabilityDay: Date?
+    @State private var availabilityFailed = false
 
     init(task: TaskPlanning.UnscheduledTask, day: Date, didSave: @escaping (Date) -> Void) {
         self.task = task
@@ -279,11 +282,33 @@ private struct SchedulePlacement: View {
     }
 
     var body: some View {
+        let day = JapanTime.calendar.startOfDay(for: start)
         Form {
             Section { Text(task.summary) }
             Section {
                 DatePicker("開始", selection: $start)
                 DatePicker("終了", selection: $end)
+            }
+            Section("空き時間の候補") {
+                if availabilityDay != day || availability == nil && !availabilityFailed {
+                    ProgressView("予定を確認中")
+                } else if availabilityFailed {
+                    Text("予定を取得できなかったため、空き時間を確認できません。")
+                        .foregroundStyle(.secondary)
+                } else if let availability {
+                    let duration = max(60, end.timeIntervalSince(start))
+                    let suggestions = Self.availableTimes(on: day, duration: duration, items: availability, now: .now)
+                    if suggestions.isEmpty {
+                        Text("この日の8:00〜22:00に候補はありません。").foregroundStyle(.secondary)
+                    }
+                    ForEach(suggestions, id: \.self) { slot in
+                        Button(JapanTime.clock(slot) + "〜" + JapanTime.clock(slot.addingTimeInterval(duration))) {
+                            start = slot
+                            end = slot.addingTimeInterval(duration)
+                        }
+                        .disabled(saving)
+                    }
+                }
             }
             if let error { Text(error).foregroundStyle(.secondary) }
             if saving { ProgressView("保存中") }
@@ -295,9 +320,15 @@ private struct SchedulePlacement: View {
         .navigationBarTitleDisplayMode(.inline)
         .environment(\.timeZone, JapanTime.zone)
         .interactiveDismissDisabled(saving)
-        .onChange(of: start) { _, date in
-            if end <= date { end = date.addingTimeInterval(30 * 60) }
+        .onChange(of: start) { previous, date in
+            let calendar = JapanTime.calendar
+            if !calendar.isDate(previous, inSameDayAs: date), calendar.isDate(previous, inSameDayAs: end) {
+                end = date.addingTimeInterval(max(60, end.timeIntervalSince(previous)))
+            } else if end <= date {
+                end = date.addingTimeInterval(30 * 60)
+            }
         }
+        .task(id: day) { await loadAvailability(day) }
         .task {
             do {
                 let loaded = try await TaskPlanning.detail(task.id)
@@ -307,6 +338,43 @@ private struct SchedulePlacement: View {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
+    }
+
+    private func loadAvailability(_ day: Date) async {
+        availability = nil
+        availabilityFailed = false
+        availabilityDay = day
+        do {
+            async let google = CalendarConnection.fetch(token: CalendarToken.read(), now: day)
+            async let local = TaskPlanning.day(day)
+            let (googleItems, localFeed) = try await (google, local)
+            try Task.checkCancellation()
+            availability = googleItems + localFeed.items.filter { !$0.marker }.compactMap(\.item)
+        } catch {
+            if !Task.isCancelled { availabilityFailed = true }
+        }
+    }
+
+    nonisolated static func availableTimes(on day: Date, duration: TimeInterval, items: [ScheduleItem], now: Date) -> [Date] {
+        let calendar = JapanTime.calendar
+        guard let first = calendar.date(bySettingHour: 8, minute: 0, second: 0, of: day),
+              let last = calendar.date(bySettingHour: 22, minute: 0, second: 0, of: day),
+              duration.isFinite, duration > 0 else { return [] }
+        let busy = items.filter { !$0.allDay }
+        let step: TimeInterval = 15 * 60
+        let startIndex = Int(ceil(max(0, now.timeIntervalSince(first)) / step))
+        let firstCandidate = first.addingTimeInterval(Double(startIndex) * step)
+        guard firstCandidate.addingTimeInterval(duration) <= last else { return [] }
+        var result: [Date] = []
+        var candidate = firstCandidate
+        while candidate.addingTimeInterval(duration) <= last && result.count < 6 {
+            let end = candidate.addingTimeInterval(duration)
+            if !busy.contains(where: { $0.start < end && $0.end > candidate }) {
+                result.append(candidate)
+            }
+            candidate = candidate.addingTimeInterval(step)
+        }
+        return result
     }
 
     private func save() async {

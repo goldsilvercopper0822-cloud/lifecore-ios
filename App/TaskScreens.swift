@@ -16,6 +16,8 @@ struct TaskList: View {
     @State private var priorityGroup: PriorityGroup?
     @State private var taxonomy: ServerTasks.Taxonomy?
     @State private var taxonomyUnavailable = false
+    @State private var completionError: String?
+    @State private var scheduling: ServerTask?
 
     private struct Query: Hashable {
         let scope: TaskListScope
@@ -167,6 +169,14 @@ struct TaskList: View {
         .navigationDestination(for: ServerTask.self) { task in
             serverDetail(task, filter: filter)
         }
+        .alert("完了にできませんでした", isPresented: Binding(
+            get: { completionError != nil },
+            set: { if !$0 { completionError = nil } }
+        )) {
+            Button("閉じる", role: .cancel) {}
+        } message: {
+            Text(completionError ?? "")
+        }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("タスクを追加", systemImage: "plus") { editing = TaskItem() }
@@ -177,6 +187,19 @@ struct TaskList: View {
                 if model.storeTask(draft) {
                     scope = .open
                     Task { await server.upload(draft) }
+                }
+            }
+        }
+        .sheet(item: $scheduling) { task in
+            NavigationStack {
+                SchedulePlacement(task: .init(taskId: task.id, summary: task.title, deadlineDate: task.dueDay),
+                                  day: JapanTime.calendar.startOfDay(for: .now)) { _ in
+                    scheduling = nil
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる") { scheduling = nil }
+                    }
                 }
             }
         }
@@ -275,6 +298,18 @@ struct TaskList: View {
                 .padding(.vertical, 3)
             }
         }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !task.completed, task.workRevision != nil {
+                Button("完了", systemImage: "checkmark") {
+                    Task {
+                        do { try await server.complete(task) }
+                        catch { completionError = error.localizedDescription }
+                    }
+                }
+                .tint(.green)
+                .disabled(server.completing != nil)
+            }
+        }
     }
 
     private func taskTitle(_ task: ServerTask) -> some View {
@@ -314,6 +349,9 @@ struct TaskList: View {
             }
             if let description = task.description, !description.isEmpty {
                 Section("内容") { Text(description).textSelection(.enabled) }
+            }
+            if !task.completed {
+                Button("空き時間を探して予定に入れる", systemImage: "calendar.badge.plus") { scheduling = task }
             }
             if let local = server.links.first(where: { $0.value == task.id })?.key {
                 NavigationLink("端末の通知・作業設定", value: local)

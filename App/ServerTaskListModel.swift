@@ -17,6 +17,7 @@ final class ServerTaskListModel: ObservableObject {
     @Published private(set) var uploading: UUID?
     @Published private(set) var transferMessage: String?
     @Published private(set) var links: [UUID: Int] = [:]
+    @Published private(set) var completing: Int?
     private var drafts: [UUID: ServerTasks.Draft] = [:]
     private var canWriteTransfers = true
     private let storageKey = "server-task-transfers.v1"
@@ -112,6 +113,32 @@ final class ServerTaskListModel: ObservableObject {
             }
         } catch {
             transferMessage = error.localizedDescription
+        }
+    }
+
+    func complete(_ task: ServerTask) async throws {
+        guard !task.completed, completing == nil, let revision = task.workRevision else { return }
+        completing = task.id
+        defer { completing = nil }
+        let update = TaskPlanning.WorkUpdate(
+            expectedRevision: revision, state: ServerWorkState.completed.rawValue,
+            waitingReason: nil, waitingFor: nil, followUpDate: nil, holdReason: nil, reviewDate: nil
+        )
+        do {
+            try await TaskPlanning.changeState(task.id, update: update)
+        } catch let failure as ServerTasks.Failure {
+            if case .conflict = failure, let filter = pages[.open]?.filter {
+                await refresh(.open, filter: filter)
+            }
+            throw failure
+        }
+        // Refetch the open window from zero so removing this row does not skip the next task.
+        pages[.open]?.tasks.removeAll { $0.id == task.id }
+        if let filter = pages[.open]?.filter {
+            await refresh(.open, filter: filter)
+        }
+        if let filter = pages[.completed]?.filter {
+            await refresh(.completed, filter: filter)
         }
     }
 
