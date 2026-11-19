@@ -20,6 +20,8 @@ struct TaskList: View {
     @State private var taxonomy: ServerTasks.Taxonomy?
     @State private var taxonomyUnavailable = false
     @State private var completionError: String?
+    @State private var stateEditing: ServerTask?
+    @State private var revisedDetails: [Int: ServerTask] = [:]
     @State private var scheduling: ServerTask?
     @State private var selected: Selection?
     @State private var navigatedRequest: ServerTask?
@@ -237,6 +239,21 @@ struct TaskList: View {
                 }
             }
         }
+        .sheet(item: $stateEditing) { task in
+            TaskStateEditor(task: task) { updated in
+                do {
+                    let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(task.id)")
+                    guard current.id == task.id else { throw ServerTasks.Failure.invalidResponse }
+                    revisedDetails[task.id] = current
+                } catch {
+                    completionError = "状態は保存されました。詳細を再取得できなかったため、画面を更新してください。"
+                }
+                await server.refresh(task.completed ? .completed : .open, filter: filter)
+                if task.completed != (updated == .completed) {
+                    await server.refresh(updated == .completed ? .completed : .open, filter: filter)
+                }
+            }
+        }
         .sheet(item: $scheduling) { task in
             NavigationStack {
                 SchedulePlacement(task: .init(taskId: task.id, summary: task.title, deadlineDate: task.dueDay),
@@ -413,11 +430,23 @@ struct TaskList: View {
     }
 
     private func serverDetail(_ snapshot: ServerTask, filter: ServerTasks.Filter) -> some View {
-        let snapshotScope: TaskListScope = snapshot.completed ? .completed : .open
-        let task = server.page(for: snapshotScope, filter: filter).tasks.first { $0.id == snapshot.id } ?? snapshot
+        let baseline = revisedDetails[snapshot.id] ?? snapshot
+        let snapshotScope: TaskListScope = baseline.completed ? .completed : .open
+        let task = server.page(for: snapshotScope, filter: filter).tasks.first { $0.id == snapshot.id } ?? baseline
         return List {
             Section {
-                LabeledContent("状態", value: task.stateLabel)
+                if task.workRevision != nil {
+                    Button { stateEditing = task } label: {
+                        HStack {
+                            LabeledContent("状態", value: task.stateLabel)
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                        }.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("task-field-state")
+                } else {
+                    LabeledContent("状態", value: task.stateLabel)
+                }
                 if let owner = task.owner, !owner.isEmpty { LabeledContent("担当", value: owner) }
             }
             SavedTaskEditor(task: task, taxonomy: taxonomy) {
@@ -604,7 +633,7 @@ struct TaskDetail: View {
 private struct TaskEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: TaskItem
-    @State private var showDetails = false
+    @State private var showDetails = true
     let taxonomy: ServerTasks.Taxonomy?
     let save: (TaskItem) -> Void
 

@@ -8,6 +8,7 @@ struct TaskAlarmSection: View {
     let start: Date?
     let completed: Bool
     let taskKey: String
+    let startKnown: Bool
     @AppStorage private var followsStart: Bool
     @AppStorage private var alarmID: String
     @State private var date = Date.now.addingTimeInterval(300)
@@ -15,11 +16,12 @@ struct TaskAlarmSection: View {
     @State private var busy = false
     @State private var error: String?
 
-    init(taskKey: String, title: String, start: Date? = nil, completed: Bool = false) {
+    init(taskKey: String, title: String, start: Date? = nil, completed: Bool = false, startKnown: Bool = true) {
         self.title = title
         self.taskKey = taskKey
         self.start = start
         self.completed = completed
+        self.startKnown = startKnown
         _followsStart = AppStorage(wrappedValue: false, "taskAlarmFollowsStart.\(taskKey)")
         _alarmID = AppStorage(wrappedValue: "", "taskAlarm.\(taskKey)")
     }
@@ -53,7 +55,7 @@ struct TaskAlarmSection: View {
             Text("この端末で鳴ります。タスクの期限とは別に設定します。")
         }
         .environment(\.timeZone, JapanTime.zone)
-        .task(id: start) { await syncStart() }
+        .task(id: StartState(date: start, known: startKnown)) { await syncStart() }
         .onChange(of: completed) { _, _ in Task { await syncStart() } }
         .onChange(of: followsStart) { _, enabled in
             if enabled { Task { await syncStart() } }
@@ -61,10 +63,15 @@ struct TaskAlarmSection: View {
         }
     }
 
+    private struct StartState: Equatable {
+        let date: Date?
+        let known: Bool
+    }
+
     private func syncStart() async {
         refresh()
         guard !busy else { return }
-        if completed || (followsStart && start == nil) {
+        if completed || (startKnown && followsStart && start == nil) {
             cancel()
             if alarmID.isEmpty { followsStart = false }
             return

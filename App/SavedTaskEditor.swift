@@ -73,9 +73,11 @@ struct SavedTaskEditor: View {
                 if !original.project.isEmpty { LabeledContent("案件", value: original.project) }
             }
         }
-        if #available(iOS 26.0, *), let planning {
+        if #available(iOS 26.0, *) {
+            let currentPlanning = planning?.id == task.id ? planning : nil
             TaskAlarmSection(taskKey: "server-\(task.id)", title: snapshot == nil ? task.title : original.title,
-                             start: alarmStart(planning.scheduleAt), completed: task.completed)
+                             start: alarmStart(currentPlanning?.scheduleAt), completed: task.completed,
+                             startKnown: currentPlanning != nil)
                 .id(task.id)
         }
         Section {
@@ -132,7 +134,7 @@ struct SavedTaskEditor: View {
 
     @ViewBuilder
     private func fieldRow<Content: View>(
-        _ target: Field, _ title: String, value: String?, @ViewBuilder content: () -> Content
+        _ target: Field, _ title: String, value: String?, @ViewBuilder content: @escaping () -> Content
     ) -> some View {
         Button {
             draft = original
@@ -147,7 +149,7 @@ struct SavedTaskEditor: View {
                     .lineLimit(target == .description ? 3 : 2)
                     .multilineTextAlignment(.trailing)
                 if canEdit {
-                    Image(systemName: field == target ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
             }
@@ -156,23 +158,37 @@ struct SavedTaskEditor: View {
         .buttonStyle(.plain)
         .disabled(!canEdit || field != nil)
         .accessibilityIdentifier("task-field-\(target)")
-        if field == target {
-            content().disabled(saving || needsReload)
-            HStack {
-                Button("キャンセル") {
-                    draft = original
-                    field = nil
-                    if !needsReload { error = nil }
+        .sheet(isPresented: Binding(
+            get: { field == target },
+            set: { if !$0 && field == target { cancelEdit() } }
+        )) {
+            NavigationStack {
+                Form {
+                    Section { content().disabled(saving || needsReload) }
+                    if saving { ProgressView("保存中") }
+                    if let error { Text(error).foregroundStyle(.secondary) }
                 }
-                .disabled(saving)
-                Spacer()
-                Button("保存") { Task { await save() } }
-                    .fontWeight(.semibold)
-                    .disabled(!canEdit || draft == original ||
-                              draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("キャンセル", action: cancelEdit).disabled(saving)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") { Task { await save() } }
+                            .disabled(!canEdit || draft == original ||
+                                      draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
             }
-            .buttonStyle(.borderless)
+            .interactiveDismissDisabled(saving)
         }
+    }
+
+    private func cancelEdit() {
+        draft = original
+        field = nil
+        if !needsReload { error = nil }
     }
 
     private func projectPicker(_ taxonomy: ServerTasks.Taxonomy) -> some View {

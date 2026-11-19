@@ -5,6 +5,7 @@ enum TaskPlanning {
         let taskId: Int
         let summary: String
         let deadlineDate: String?
+        var category: String? = nil
 
         var id: Int { taskId }
     }
