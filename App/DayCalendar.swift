@@ -23,6 +23,9 @@ struct DayCalendar: View {
     @State private var showTasks = false
     @State private var showConnection = false
     @AppStorage("lifecore.calendar.display-colors") private var colorData = Data()
+    @State private var sharedColors: [EventColorKey: SharedEventColor] = [:]
+    @State private var colorWrites: Set<EventColorKey> = []
+    @State private var colorError: String?
     @State private var dragPosition: CGPoint?
     @State private var dragTitle = ""
     @State private var dropInProgress = false
@@ -292,18 +295,19 @@ struct DayCalendar: View {
             Section("表示色") {
                 ForEach(EventDisplayColor.allCases) { entry in
                     Button {
-                        colorSelection(for: event).wrappedValue = entry
+                        saveColor(entry, for: event)
                     } label: {
                         HStack {
                             Circle().fill(entry.color).frame(width: 14, height: 14)
                             Text(entry.rawValue)
                             Spacer()
-                            if colorSelection(for: event).wrappedValue == entry { Image(systemName: "checkmark") }
+                            if selectedColor(for: event) == entry { Image(systemName: "checkmark") }
                         }.foregroundStyle(.primary)
                     }.buttonStyle(.plain)
+                    .disabled(eventColorKey(event).map { colorWrites.contains($0) } ?? false)
                 }
             }
-            Text("表示色はこの端末に保存されます。").font(.footnote).foregroundStyle(.secondary)
+            if let colorError { Text(colorError).font(.footnote).foregroundStyle(.secondary) }
         }
         .navigationTitle("予定")
         .toolbar {
@@ -480,6 +484,16 @@ struct DayCalendar: View {
     private enum EventDisplayColor: String, CaseIterable, Codable, Identifiable {
         case standard = "標準", blue = "青", red = "赤", green = "緑", orange = "オレンジ", purple = "紫"
         var id: Self { self }
+        var hex: String? {
+            switch self {
+            case .standard: return nil
+            case .blue: return "#007aff"
+            case .red: return "#ff3b30"
+            case .green: return "#34c759"
+            case .orange: return "#ff9500"
+            case .purple: return "#af52de"
+            }
+        }
         var color: Color {
             switch self {
             case .standard: return .accentColor
@@ -497,16 +511,103 @@ struct DayCalendar: View {
     }
 
     private func eventColor(_ item: ScheduleItem) -> Color {
-        (eventColors[item.id] ?? .standard).color
+        selectedColor(for: item).color
     }
 
-    private func colorSelection(for item: ScheduleItem) -> Binding<EventDisplayColor> {
-        Binding {
-            eventColors[item.id] ?? .standard
-        } set: { entry in
+    private func selectedColor(for item: ScheduleItem) -> EventDisplayColor {
+        if let key = eventColorKey(item), let saved = sharedColors[key] {
+            return EventDisplayColor.allCases.first { $0.hex == saved.color?.lowercased() } ?? .standard
+        }
+        return eventColors[item.id] ?? .standard
+    }
+
+    private func saveColor(_ entry: EventDisplayColor, for item: ScheduleItem) {
+        colorError = nil
+        guard let key = eventColorKey(item) else {
             var colors = eventColors
             colors[item.id] = entry == .standard ? nil : entry
             if let data = try? JSONEncoder().encode(colors) { colorData = data }
+            return
+        }
+        guard colorWrites.insert(key).inserted else { return }
+        let interval = period
+        Task {
+            defer { colorWrites.remove(key) }
+            do {
+                try await loadSharedColors(interval)
+                let body = EventColorChange(key: key, color: entry.hex,
+                                            revision: sharedColors[key]?.revision ?? 0)
+                let saved: SharedEventColor = try await ServerTasks.send(
+                    path: "/api/calendar-app/event-colors", method: "PATCH",
+                    body: JSONEncoder().encode(body))
+                guard saved.key == key else { throw ServerTasks.Failure.invalidResponse }
+                if saved.revision >= (sharedColors[key]?.revision ?? 0) { sharedColors[key] = saved }
+            } catch let failure as ServerTasks.Failure {
+                if case .conflict = failure {
+                    try? await loadSharedColors(interval)
+                    colorError = "別の端末で色が変更されました。色を選び直してください。"
+                } else {
+                    colorError = "表示色を同期できませんでした。"
+                }
+            } catch {
+                colorError = "表示色を同期できませんでした。"
+            }
+        }
+    }
+
+    private func eventColorKey(_ item: ScheduleItem) -> EventColorKey? {
+        if let calendar = item.googleCalendar, !calendar.isEmpty {
+            return .init(source: "google", calendar: calendar, event: item.id)
+        }
+        guard item.id.hasPrefix("lifecore-") else { return nil }
+        return .init(source: "local", calendar: "local", event: String(item.id.dropFirst("lifecore-".count)))
+    }
+
+    private func loadSharedColors(_ interval: DateInterval) async throws {
+        let result: SharedEventColors = try await ServerTasks.send(path: "/api/calendar-app/event-colors", query: [
+            .init(name: "start", value: TaskPlanning.dayString(interval.start)),
+            .init(name: "end", value: TaskPlanning.dayString(interval.end))
+        ])
+        for entry in result.items where entry.revision >= (sharedColors[entry.key]?.revision ?? 0) {
+            sharedColors[entry.key] = entry
+        }
+    }
+
+    private struct EventColorKey: Hashable {
+        let source: String
+        let calendar: String
+        let event: String
+    }
+
+    private struct SharedEventColors: Decodable { let items: [SharedEventColor] }
+
+    private struct SharedEventColor: Decodable {
+        let source: String
+        let calendarId: String
+        let eventId: String
+        let color: String?
+        let revision: Int
+        var key: EventColorKey { .init(source: source, calendar: calendarId, event: eventId) }
+    }
+
+    private struct EventColorChange: Encodable {
+        let key: EventColorKey
+        let color: String?
+        let revision: Int
+
+        enum CodingKeys: String, CodingKey {
+            case source, calendar = "calendar_id", event = "event_id", color
+            case revision = "expected_revision", request = "request_id"
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(key.source, forKey: .source)
+            try values.encode(key.calendar, forKey: .calendar)
+            try values.encode(key.event, forKey: .event)
+            try values.encode(color, forKey: .color)
+            try values.encode(revision, forKey: .revision)
+            try values.encode(UUID(), forKey: .request)
         }
     }
 
@@ -631,6 +732,7 @@ struct DayCalendar: View {
             updateTaskFeed(from: feed)
         case .failure(let error): localError = "LIFECOREの作業予定を取得できませんでした。\n" + error.localizedDescription
         }
+        Task { try? await loadSharedColors(interval) }
     }
 
     private func updateTaskFeed(from feed: TaskPlanning.DayFeed?) {
