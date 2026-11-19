@@ -61,6 +61,8 @@ struct DayTimeline: View {
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
     let updateDropSurface: (CalendarDropSurface) -> Void
+    let previewDrag: (String, CGPoint?) -> Void
+    let finishDrag: (String, CGPoint?) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 60
     @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 55
@@ -133,7 +135,7 @@ struct DayTimeline: View {
                         .accessibilityHint("予定の詳細を表示")
                         .accessibilityIdentifier("calendar-event-" + event.item.id)
                         .frame(width: max(1, width - 3), height: max(1, height - 2))
-                        .modifier(CalendarWorkDrag(item: event.item))
+                        .modifier(CalendarWorkDrag(item: event.item, previewDrag: previewDrag, finishDrag: finishDrag))
                         .offset(x: gutter + 8 + CGFloat(event.column) * width,
                                 y: CGFloat(event.start) / 60 * hourHeight)
                     }
@@ -203,10 +205,25 @@ struct CalendarEventCard: View {
 
 struct CalendarWorkDrag: ViewModifier {
     let item: ScheduleItem
+    let previewDrag: (String, CGPoint?) -> Void
+    let finishDrag: (String, CGPoint?) -> Void
 
     func body(content: Content) -> some View {
         if Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item) {
-            content.draggable("lifecore-calendar-move:" + item.id)
+            content.simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.4)
+                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                    .onChanged { value in
+                        if case .second(true, let drag) = value { previewDrag(item.title, drag?.location) }
+                    }
+                    .onEnded { value in
+                        if case .second(true, let drag) = value {
+                            finishDrag("lifecore-calendar-move:" + item.id, drag?.location)
+                        } else {
+                            previewDrag(item.title, nil)
+                        }
+                    }
+            )
         } else {
             content
         }

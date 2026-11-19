@@ -51,22 +51,13 @@ struct GoogleCalendarMove: View {
     private struct Receipt: Decodable { let id: String }
 
     private func save() async {
-        guard !saving, let calendar = item.googleCalendar, let etag = item.googleETag else { return }
+        guard !saving else { return }
         saving = true
         error = nil
         let target = start
-        let finish = end
         defer { saving = false }
         do {
-            let formatter = ISO8601DateFormatter()
-            let payload = Payload(etag: etag, start: .init(dateTime: formatter.string(from: target)),
-                                  end: .init(dateTime: formatter.string(from: finish)))
-            let receipt: Receipt = try await ServerTasks.send(
-                path: "/api/calendar-app/events", method: "PATCH",
-                query: [.init(name: "calendar", value: calendar), .init(name: "identifier", value: item.id)],
-                body: JSONEncoder().encode(payload)
-            )
-            guard receipt.id == item.id else { throw ServerTasks.Failure.invalidResponse }
+            try await Self.move(item, to: target)
             didSave(target)
         } catch let failure as ServerTasks.Failure {
             if case .http(403) = failure {
@@ -77,5 +68,21 @@ struct GoogleCalendarMove: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    static func move(_ item: ScheduleItem, to start: Date) async throws {
+        guard canOffer(item), let calendar = item.googleCalendar, let etag = item.googleETag else {
+            throw ServerTasks.Failure.invalidResponse
+        }
+        let end = start.addingTimeInterval(item.end.timeIntervalSince(item.start))
+        let formatter = ISO8601DateFormatter()
+        let payload = Payload(etag: etag, start: .init(dateTime: formatter.string(from: start)),
+                              end: .init(dateTime: formatter.string(from: end)))
+        let receipt: Receipt = try await ServerTasks.send(
+            path: "/api/calendar-app/events", method: "PATCH",
+            query: [.init(name: "calendar", value: calendar), .init(name: "identifier", value: item.id)],
+            body: JSONEncoder().encode(payload)
+        )
+        guard receipt.id == item.id else { throw ServerTasks.Failure.invalidResponse }
     }
 }

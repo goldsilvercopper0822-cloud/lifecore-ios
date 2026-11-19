@@ -22,19 +22,16 @@ struct DayCalendar: View {
     @State private var showConnection = false
     @AppStorage("lifecore.calendar.display-colors") private var colorData = Data()
     @State private var dragPosition: CGPoint?
+    @State private var dragTitle = ""
+    @State private var dropInProgress = false
+    @State private var dropError: String?
+    @State private var dropSaved: Date?
     @State private var dropSurface: CalendarDropSurface?
     @State private var contentWidth: CGFloat = 0
     @State private var inspectedEvent: ScheduleItem?
     @State private var displayedEvent: ScheduleItem?
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
-    @State private var googlePlacement: GooglePlacement?
-
-    private struct GooglePlacement: Identifiable {
-        let item: ScheduleItem
-        let start: Date
-        var id: String { item.id }
-    }
     @Environment(\.horizontalSizeClass) private var widthClass
 
     private struct DropPlacement: Identifiable {
@@ -115,14 +112,16 @@ struct DayCalendar: View {
                 switch display {
                 case .day:
                     DayTimeline(day: day, items: events, openEvent: inspect,
-                                dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 })
+                                dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
+                                previewDrag: previewDrag, finishDrag: finishDrag)
                         .id(day)
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
                                  items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
                                  openDay: { day = $0; display = .day },
-                                 openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 })
+                                 openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
+                                 previewDrag: previewDrag, finishDrag: finishDrag)
                         .id(period.start)
                         .frame(maxHeight: .infinity)
                 case .month:
@@ -153,12 +152,35 @@ struct DayCalendar: View {
             .background(.bar)
         }
         .overlay(alignment: .topLeading) {
-            if dragPosition != nil {
-                Text("配置する時間まで移動")
-                    .font(.caption.weight(.semibold))
+            GeometryReader { proxy in
+                if let point = dragPosition {
+                    let origin = proxy.frame(in: .global).origin
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(dragTitle).lineLimit(1)
+                        Text(dropSurface?.date(at: point).map { dateAndTime($0) } ?? "時間枠へ移動")
+                            .font(.caption)
+                    }
+                    .font(.subheadline.weight(.semibold))
                     .padding(10)
-                    .background(.regularMaterial, in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .frame(width: 190, alignment: .leading)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.blue, lineWidth: 2) }
+                    .position(x: min(max(95, point.x - origin.x), max(95, proxy.size.width - 95)),
+                              y: max(32, point.y - origin.y - 44))
+                }
+            }
+            .allowsHitTesting(false)
+        }
+        .overlay(alignment: .top) {
+            if dropInProgress { ProgressView("予定を保存中").padding(8).background(.regularMaterial, in: Capsule()) }
+            else if let dropError {
+                Button { self.dropError = nil } label: {
+                    Label(dropError, systemImage: "exclamationmark.circle").padding(8)
+                }.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            } else if let dropSaved {
+                Label("保存しました · " + dateAndTime(dropSaved), systemImage: "checkmark.circle")
+                    .padding(8).background(.regularMaterial, in: Capsule())
+                    .accessibilityIdentifier("calendar-drop-saved")
                     .allowsHitTesting(false)
             }
         }
@@ -190,19 +212,6 @@ struct DayCalendar: View {
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("閉じる") { placement = nil }
-                    }
-                }
-            }
-        }
-        .sheet(item: $googlePlacement) { selection in
-            NavigationStack {
-                GoogleCalendarMove(item: selection.item, start: selection.start) { saved in
-                    googlePlacement = nil
-                    refreshAfterSave(saved)
-                }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("閉じる") { googlePlacement = nil }
                     }
                 }
             }
@@ -266,11 +275,18 @@ struct DayCalendar: View {
                     LabeledContent("終了", value: dateAndTime(event.end))
                 }
             }
-            Picker("表示色", selection: colorSelection(for: event)) {
+            Section("表示色") {
                 ForEach(EventDisplayColor.allCases) { entry in
-                    Label(entry.rawValue, systemImage: "circle.fill")
-                        .foregroundStyle(entry.color)
-                        .tag(entry)
+                    Button {
+                        colorSelection(for: event).wrappedValue = entry
+                    } label: {
+                        HStack {
+                            Circle().fill(entry.color).frame(width: 14, height: 14)
+                            Text(entry.rawValue)
+                            Spacer()
+                            if colorSelection(for: event).wrappedValue == entry { Image(systemName: "checkmark") }
+                        }.foregroundStyle(.primary)
+                    }.buttonStyle(.plain)
                 }
             }
             Text("表示色はこの端末に保存されます。").font(.footnote).foregroundStyle(.secondary)
@@ -320,13 +336,11 @@ struct DayCalendar: View {
                                 LongPressGesture(minimumDuration: 0.4)
                                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                                     .onChanged { value in
-                                        if case .second(true, let drag) = value { dragPosition = drag?.location }
+                                        if case .second(true, let drag) = value { previewDrag(task.summary, drag?.location) }
                                     }
                                     .onEnded { value in
-                                        defer { dragPosition = nil }
-                                        guard case .second(true, let drag) = value, let drag,
-                                              let date = dropSurface?.date(at: drag.location) else { return }
-                                        _ = placeDroppedTask("lifecore-calendar-new:\(task.id)", on: date)
+                                        guard case .second(true, let drag) = value else { dragPosition = nil; return }
+                                        finishDrag("lifecore-calendar-new:\(task.id)", drag?.location)
                                     }
                             )
                     }
@@ -342,27 +356,75 @@ struct DayCalendar: View {
         placement = .init(task: task, start: day.addingTimeInterval(9 * 3600), original: nil)
     }
 
+    private func previewDrag(_ title: String, _ point: CGPoint?) {
+        dragTitle = title
+        dragPosition = point
+    }
+
+    private func finishDrag(_ value: String, _ point: CGPoint?) {
+        dragPosition = nil
+        guard let point, let date = dropSurface?.date(at: point) else { return }
+        _ = placeDroppedTask(value, on: date)
+    }
+
     private func placeDroppedTask(_ value: String, on start: Date) -> Bool {
-        guard placement == nil, googlePlacement == nil, !loading else { return false }
+        guard placement == nil, !loading, !dropInProgress else { return false }
         let parts = value.split(separator: ":", maxSplits: 1)
         guard parts.count == 2 else { return false }
         if parts[0] == "lifecore-calendar-new",
            let id = Int(parts[1]), let task = localFeed?.unscheduled.first(where: { $0.id == id }) {
-            placement = .init(task: task, start: start, original: nil)
+            saveDrop(taskID: task.id, original: nil, start: start)
             return true
         }
         if parts[0] == "lifecore-calendar-move",
            let original = googleEvents.first(where: { $0.id == String(parts[1]) }),
            GoogleCalendarMove.canOffer(original), original.start != start {
-            googlePlacement = .init(item: original, start: start)
+            saveDrop(taskID: nil, original: original, start: start)
             return true
         }
         guard parts[0] == "lifecore-calendar-move",
               let original = localFeed?.items.compactMap(\.item).first(where: { $0.id == String(parts[1]) }),
               let id = CalendarWorkDrag.taskID(original), original.start != start else { return false }
-        let task = TaskPlanning.UnscheduledTask(taskId: id, summary: original.title, deadlineDate: nil)
-        placement = .init(task: task, start: start, original: original)
+        saveDrop(taskID: id, original: original, start: start)
         return true
+    }
+
+    private func saveDrop(taskID: Int?, original: ScheduleItem?, start: Date) {
+        dropInProgress = true
+        dropError = nil
+        dropSaved = nil
+        Task {
+            defer { dropInProgress = false }
+            do {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
+                    dropSaved = start
+                    return
+                }
+                #endif
+                if let taskID {
+                    let detail = try await TaskPlanning.detail(taskID)
+                    guard SchedulePlacement.canSave(detail, original: original) else {
+                        throw TaskPlanning.PlanningFailure.taskUpdated
+                    }
+                    let duration = original.map { $0.end.timeIntervalSince($0.start) } ?? 1800
+                    let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: start,
+                                                                 end: start.addingTimeInterval(duration))
+                    try await TaskPlanning.schedule(taskID, update: update)
+                } else if let original {
+                    try await GoogleCalendarMove.move(original, to: start)
+                }
+                if let original, inspectedEvent?.id == original.id { inspectedEvent = nil }
+                refreshAfterSave(start)
+                dropSaved = start
+                Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    if dropSaved == start { dropSaved = nil }
+                }
+            } catch {
+                dropError = error.localizedDescription
+            }
+        }
     }
 
     private func refreshAfterSave(_ date: Date) {
@@ -472,7 +534,8 @@ struct DayCalendar: View {
             googleEvents = interval.duration > 86400 ? [
                 ScheduleItem(id: "week-first", title: "週の予定",
                              start: start.addingTimeInterval(9 * 3600),
-                             end: start.addingTimeInterval(10 * 3600), allDay: false),
+                             end: start.addingTimeInterval(10 * 3600), allDay: false,
+                             googleCalendar: "fixture", googleETag: "fixture"),
                 ScheduleItem(id: "week-second", title: "別の日の予定",
                              start: nextDay.addingTimeInterval(9 * 3600),
                              end: nextDay.addingTimeInterval(10 * 3600), allDay: false),
@@ -481,7 +544,8 @@ struct DayCalendar: View {
             ] : [
                 ScheduleItem(id: "layout-wide", title: "表示幅を確認する",
                              start: start.addingTimeInterval(9 * 3600),
-                             end: start.addingTimeInterval(10 * 3600), allDay: false),
+                             end: start.addingTimeInterval(10 * 3600), allDay: false,
+                             googleCalendar: "fixture", googleETag: "fixture"),
                 ScheduleItem(id: "layout-left", title: "重なる予定の一つ目",
                              start: start.addingTimeInterval(10 * 3600),
                              end: start.addingTimeInterval(11 * 3600), allDay: false),
@@ -771,6 +835,10 @@ struct SchedulePlacement: View {
     }
 
     private func canSave(_ detail: TaskPlanning.Detail) -> Bool {
+        Self.canSave(detail, original: original)
+    }
+
+    static func canSave(_ detail: TaskPlanning.Detail, original: ScheduleItem?) -> Bool {
         guard let original else { return detail.canSchedule }
         return detail.approved && detail.effectiveWorkState != "completed" && detail.scheduleMode == "timed"
             && CalendarConnection.Boundary(date: nil, dateTime: detail.scheduleAt).parsed() == original.start

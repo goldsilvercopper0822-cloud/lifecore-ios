@@ -10,6 +10,8 @@ struct WeekTimeline: View {
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
     let updateDropSurface: (CalendarDropSurface) -> Void
+    let previewDrag: (String, CGPoint?) -> Void
+    let finishDrag: (String, CGPoint?) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 54
     @ScaledMetric(relativeTo: .caption) private var preferredGutter: CGFloat = 46
@@ -151,7 +153,7 @@ struct WeekTimeline: View {
                             .accessibilityHint("予定の詳細を表示")
                             .accessibilityIdentifier("week-event-" + event.item.id)
                             .frame(width: max(1, lane - 2), height: max(1, height - 2))
-                            .modifier(CalendarWorkDrag(item: event.item))
+                            .modifier(CalendarWorkDrag(item: event.item, previewDrag: previewDrag, finishDrag: finishDrag))
                             .offset(x: 1 + CGFloat(event.column) * lane, y: CGFloat(event.start) / 60 * hourHeight)
                         }
                         if JapanTime.calendar.isDateInToday(column.day) {

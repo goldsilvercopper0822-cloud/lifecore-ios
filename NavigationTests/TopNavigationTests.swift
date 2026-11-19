@@ -23,14 +23,24 @@ final class TopNavigationTests: XCTestCase {
             let target = app.buttons[targetID]
             XCTAssertTrue(target.waitForExistence(timeout: 10))
             app.images["calendar-task-drag-424242"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
-            XCTAssertTrue(app.navigationBars["作業予定"].waitForExistence(timeout: 10))
-            XCTAssertTrue(app.buttons["calendar-placement-save"].isEnabled)
+            XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "保存しました")).firstMatch.waitForExistence(timeout: 10))
+            XCTAssertFalse(app.navigationBars["作業予定"].exists)
             let attachment = XCTAttachment(screenshot: app.screenshot())
             attachment.name = "Dropped task " + mode
             attachment.lifetime = .keepAlways
             add(attachment)
-            app.buttons["閉じる"].tap()
         }
+        let event = app.buttons["week-event-week-first"]
+        let destination = app.buttons["week-event-week-second"]
+        XCTAssertTrue(event.exists && destination.exists)
+        let saved = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "保存しました")).firstMatch
+        let previous = saved.label
+        event.press(forDuration: 1.2, thenDragTo: destination)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            saved.exists && saved.label != previous
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+        XCTAssertFalse(app.navigationBars["予定を移動"].exists)
     }
 
     @MainActor
