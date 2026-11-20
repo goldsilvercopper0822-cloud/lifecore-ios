@@ -199,26 +199,25 @@ final class TopNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchSectionsFromTheTop() {
+    func testSwitchServicesFromTheDockAndSectionsFromTheTop() {
         continueAfterFailure = false
 
         let app = XCUIApplication()
         app.launch()
 
-        let services = app.segmentedControls.containing(.button, identifier: "Business").firstMatch
         let picker = app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch
         let calendar = picker.buttons["カレンダー"]
         let tasks = picker.buttons["一覧"]
         let board = picker.buttons["ボード"]
-        XCTAssertTrue(services.buttons["Business"].waitForExistence(timeout: 10))
-        for name in ["Business", "Study", "Helth"] {
-            let button = services.buttons[name]
-            XCTAssertLessThan(button.frame.midY, app.frame.minY + app.frame.height / 4)
+        XCTAssertTrue(app.buttons["Business"].waitForExistence(timeout: 10))
+        for name in ["Business", "Study", "Health"] {
+            let button = app.buttons[name]
+            XCTAssertGreaterThan(button.frame.midY, app.frame.minY + app.frame.height * 3 / 4)
             button.tap()
-            XCTAssertTrue(services.buttons[name].isSelected)
+            XCTAssertTrue(app.buttons[name].isSelected)
             XCTAssertFalse(calendar.exists)
         }
-        services.buttons["LIFECORE"].tap()
+        app.buttons["LIFECORE"].tap()
         XCTAssertTrue(calendar.waitForExistence(timeout: 10))
         XCTAssertTrue(tasks.exists)
         XCTAssertLessThan(calendar.frame.midY, app.frame.minY + app.frame.height / 4)
@@ -260,7 +259,7 @@ final class TopNavigationTests: XCTestCase {
         let back = app.buttons["main-web-back"]
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(services.buttons["LIFECORE"].isHittable)
+        XCTAssertTrue(app.buttons["LIFECORE"].isHittable)
         back.tap()
         XCTAssertTrue(app.navigationBars["ボード"].waitForExistence(timeout: 5))
         XCTAssertTrue(tasks.isHittable)
