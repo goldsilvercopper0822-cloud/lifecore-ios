@@ -74,15 +74,16 @@ struct GoogleCalendarMove: View {
         guard canOffer(item), let calendar = item.googleCalendar, let etag = item.googleETag else {
             throw ServerTasks.Failure.invalidResponse
         }
+        let eventId = item.googleEventId ?? item.id
         let end = start.addingTimeInterval(item.end.timeIntervalSince(item.start))
         let formatter = ISO8601DateFormatter()
         let payload = Payload(etag: etag, start: .init(dateTime: formatter.string(from: start)),
                               end: .init(dateTime: formatter.string(from: end)))
         let receipt: Receipt = try await ServerTasks.send(
             path: "/api/calendar-app/events", method: "PATCH",
-            query: [.init(name: "calendar", value: calendar), .init(name: "identifier", value: item.id)],
+            query: [.init(name: "calendar", value: calendar), .init(name: "identifier", value: eventId)],
             body: JSONEncoder().encode(payload)
         )
-        guard receipt.id == item.id else { throw ServerTasks.Failure.invalidResponse }
+        guard receipt.id == eventId else { throw ServerTasks.Failure.invalidResponse }
     }
 }

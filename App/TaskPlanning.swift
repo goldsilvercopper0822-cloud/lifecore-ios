@@ -32,6 +32,36 @@ enum TaskPlanning {
         let unscheduledCount: Int
     }
 
+    static func plannerEvents(in interval: DateInterval) async throws -> [ScheduleItem] {
+        struct Feed: Decodable {
+            struct Event: Decodable {
+                let id: String
+                let summary: String
+                let start: CalendarConnection.Boundary
+                let end: CalendarConnection.Boundary
+
+                var item: ScheduleItem? {
+                    guard let startDate = start.parsed(), let endDate = end.parsed(),
+                          endDate > startDate else { return nil }
+                    return ScheduleItem(id: "planner-" + id, title: summary, start: startDate,
+                                        end: endDate, allDay: start.date != nil, plannerEventId: id)
+                }
+            }
+            let items: [Event]
+        }
+
+        do {
+            let feed: Feed = try await ServerTasks.send(path: "/api/calendar-app/planner-events", query: [
+                .init(name: "start", value: dayString(interval.start)),
+                .init(name: "end", value: dayString(interval.end))
+            ])
+            return feed.items.compactMap(\.item)
+        } catch ServerTasks.Failure.http(404) {
+            // Older servers do not expose the planner feed.
+            return []
+        }
+    }
+
     struct Detail: Decodable {
         let id: Int
         let approved: Bool

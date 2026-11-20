@@ -8,6 +8,9 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     let allDay: Bool
     var googleCalendar: String? = nil
     var googleETag: String? = nil
+    var googleEventId: String? = nil
+    var googleColorCalendar: String? = nil
+    var plannerEventId: String? = nil
 
     static func today(_ items: [Self], on date: Date = .now) -> [Self] {
         guard let day = JapanTime.calendar.dateInterval(of: .day, for: date) else { return [] }

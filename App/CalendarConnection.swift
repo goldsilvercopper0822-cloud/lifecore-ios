@@ -55,6 +55,45 @@ enum CalendarConnection {
         try await fetch(makeRequest(token: token, interval: interval))
     }
 
+    static func fetchAll(in interval: DateInterval) async throws -> [ScheduleItem] {
+        struct Calendars: Decodable {
+            struct Calendar: Decodable {
+                let id: String
+                let role: String
+                let primary: Bool?
+            }
+            let connected: Bool
+            let writeEnabled: Bool
+            let selected: String?
+            let items: [Calendar]
+        }
+
+        let calendars: Calendars = try await ServerTasks.send(path: "/api/calendar-app/calendars")
+        guard calendars.connected else { throw Failure.googleReconnect }
+        let formatter = ISO8601DateFormatter()
+        let range = [
+            URLQueryItem(name: "start", value: formatter.string(from: interval.start)),
+            URLQueryItem(name: "end", value: formatter.string(from: interval.end))
+        ]
+        return try await withThrowingTaskGroup(of: [ScheduleItem].self) { group in
+            for calendar in calendars.items where ["owner", "writer", "reader"].contains(calendar.role) {
+                group.addTask {
+                    let response: EventFeed = try await ServerTasks.send(
+                        path: "/api/calendar-app/events",
+                        query: range + [.init(name: "calendar", value: calendar.id)]
+                    )
+                    let selected = calendar.id == calendars.selected
+                        || (calendars.selected == "primary" && calendar.primary == true)
+                    return try schedules(response, calendar: calendar.id, rawIdentifiers: selected,
+                                         canMove: calendars.writeEnabled && calendar.role == "owner")
+                }
+            }
+            var items: [ScheduleItem] = []
+            for try await events in group { items.append(contentsOf: events) }
+            return items
+        }
+    }
+
     private static func fetch(_ request: URLRequest) async throws -> [ScheduleItem] {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
@@ -94,34 +133,45 @@ enum CalendarConnection {
         }
     }
 
-    static func decode(_ data: Data) throws -> [ScheduleItem] {
-        struct Result: Decodable {
-            struct Event: Decodable {
-                let id: String
-                let summary: String?
-                let etag: String?
-                let recurringEventId: String?
-                let start: Boundary
-                let end: Boundary
-            }
-
-            let items: [Event]
-            let calendar_id: String?
+    private struct EventFeed: Decodable {
+        struct Event: Decodable {
+            let id: String
+            let summary: String?
+            let etag: String?
+            let recurringEventId: String?
+            let eventType: String?
+            let start: Boundary
+            let end: Boundary
         }
 
-        guard let result = try? JSONDecoder().decode(Result.self, from: data) else { throw Failure.invalidData }
+        let items: [Event]
+        let calendarId: String?
+    }
+
+    static func decode(_ data: Data) throws -> [ScheduleItem] {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        guard let feed = try? decoder.decode(EventFeed.self, from: data) else { throw Failure.invalidData }
+        return try schedules(feed, calendar: feed.calendarId, rawIdentifiers: true)
+    }
+
+    private static func schedules(_ feed: EventFeed, calendar: String?, rawIdentifiers: Bool,
+                                  canMove: Bool = true) throws -> [ScheduleItem] {
         var seen: Set<String> = []
-        let items = try result.items.compactMap { event -> ScheduleItem? in
+        return try feed.items.compactMap { event in
             guard let start = event.start.parsed(), let end = event.end.parsed(), end >= start else {
                 throw Failure.invalidData
             }
             guard seen.insert(event.id).inserted else { return nil }
-            return ScheduleItem(id: event.id, title: event.summary ?? "無題の予定", start: start,
+            let id = rawIdentifiers ? event.id : "google:\(calendar ?? ""):\(event.id)"
+            let movable = canMove && event.recurringEventId == nil
+                && (event.eventType == nil || event.eventType == "default")
+            return ScheduleItem(id: id, title: event.summary ?? "無題の予定", start: start,
                                 end: max(end, start.addingTimeInterval(1)), allDay: event.start.date != nil,
-                                googleCalendar: event.recurringEventId == nil ? result.calendar_id : nil,
-                                googleETag: event.etag)
+                                googleCalendar: movable ? calendar : nil,
+                                googleETag: event.etag, googleEventId: rawIdentifiers ? nil : event.id,
+                                googleColorCalendar: rawIdentifiers && feed.calendarId != nil ? nil : calendar)
         }
-        return items
     }
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {

@@ -13,6 +13,11 @@ struct DayCalendar: View {
     @State private var day = JapanTime.calendar.startOfDay(for: .now)
     @State private var display: Display = .day
     @State private var googleEvents: [ScheduleItem] = []
+    @State private var plannerEvents: [ScheduleItem] = []
+    @State private var plannerError: String?
+    @State private var confirmColorImport = false
+    @State private var importingColors = false
+    @State private var colorImportResult: String?
     @State private var localFeed: TaskPlanning.DayFeed?
     @State private var taskFeed: TaskPlanning.DayFeed?
     @State private var refreshTaskFeed = true
@@ -55,8 +60,12 @@ struct DayCalendar: View {
         UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular && display != .month
     }
 
+    private var calendarEvents: [ScheduleItem] {
+        googleEvents + plannerEvents + (localFeed?.items.compactMap(\.item) ?? [])
+    }
+
     private var events: [ScheduleItem] {
-        ScheduleItem.today(googleEvents + (localFeed?.items.compactMap(\.item) ?? []), on: day)
+        ScheduleItem.today(calendarEvents, on: day)
     }
 
     private var mondayCalendar: Calendar {
@@ -85,22 +94,41 @@ struct DayCalendar: View {
                 .pickerStyle(.segmented)
                 .frame(maxWidth: 210)
                 Spacer()
+                if !legacyColorCandidates.isEmpty {
+                    Button("端末の予定色を同期", systemImage: "paintpalette") {
+                        confirmColorImport = true
+                    }
+                    .labelStyle(.iconOnly)
+                    .disabled(importingColors || loading)
+                    .confirmationDialog("表示中の予定色を同期", isPresented: $confirmColorImport,
+                                        titleVisibility: .visible) {
+                        Button("同期する") { Task { await importLegacyColors() } }
+                    } message: {
+                        Text("この端末に保存された色を、共有の色が未設定の予定に反映します。")
+                    }
+                }
                 Link(destination: LIFECOREPanel.calendar.url) {
                     Label("Webカレンダー", systemImage: "safari").labelStyle(.iconOnly)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            if let colorImportResult {
+                Text(colorImportResult)
+                    .font(.footnote)
+                    .padding(.horizontal, 16)
+            }
             if display == .day {
                 Toolbar(day: $day)
             } else if display == .week {
                 weekToolbar
             }
             Divider()
-            if googleError != nil || localError != nil {
+            if googleError != nil || localError != nil || plannerError != nil {
                 VStack(alignment: .leading, spacing: 5) {
                     if let googleError { Text(googleError) }
                     if let localError { Text(localError) }
+                    if let plannerError { Text(plannerError) }
                     HStack {
                         Button("再読み込み") {
                             refreshTaskFeed = true
@@ -129,7 +157,7 @@ struct DayCalendar: View {
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
-                                 items: googleEvents + (localFeed?.items.compactMap(\.item) ?? []),
+                                 items: calendarEvents,
                                  openDay: { day = $0; display = .day },
                                  openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
                                  previewDrag: previewDrag, finishDrag: finishDrag)
@@ -510,6 +538,55 @@ struct DayCalendar: View {
         (try? JSONDecoder().decode([String: EventDisplayColor].self, from: colorData)) ?? [:]
     }
 
+    private var legacyColorCandidates: [(EventColorKey, EventDisplayColor)] {
+        guard googleError == nil, localError == nil else { return [] }
+        let legacyColors = eventColors
+        let googleIdCounts = Dictionary(grouping: googleEvents) { $0.googleEventId ?? $0.id }
+        return calendarEvents.compactMap { item in
+            guard let key = eventColorKey(item), key.source != "planner",
+                  sharedColors[key] == nil, let color = legacyColors[item.id], color.hex != nil else { return nil }
+            if key.source == "google" && googleIdCounts[key.event]?.count != 1 { return nil }
+            return (key, color)
+        }
+    }
+
+    private func importLegacyColors() async {
+        guard !importingColors else { return }
+        importingColors = true
+        defer { importingColors = false }
+        let interval = period
+        do {
+            try await loadSharedColors(interval)
+        } catch {
+            colorImportResult = "共有の色を確認できませんでした。"
+            return
+        }
+        guard interval == period else { return }
+        let candidates = legacyColorCandidates
+        var imported = 0
+        var failed = 0
+        for (key, color) in candidates {
+            guard colorWrites.insert(key).inserted else { continue }
+            defer { colorWrites.remove(key) }
+            do {
+                let saved: SharedEventColor = try await ServerTasks.send(
+                    path: "/api/calendar-app/event-colors", method: "PATCH",
+                    body: JSONEncoder().encode(EventColorChange(key: key, color: color.hex, revision: 0))
+                )
+                guard saved.key == key else { throw ServerTasks.Failure.invalidResponse }
+                if saved.revision >= (sharedColors[key]?.revision ?? 0) { sharedColors[key] = saved }
+                imported += 1
+            } catch ServerTasks.Failure.conflict(_) {
+                try? await loadSharedColors(interval)
+            } catch {
+                failed += 1
+            }
+        }
+        colorImportResult = failed == 0
+            ? "予定色を\(imported)件同期しました。"
+            : "\(imported)件同期しました。\(failed)件は同期できませんでした。"
+    }
+
     private func eventColor(_ item: ScheduleItem) -> Color {
         selectedColor(for: item).color
     }
@@ -556,8 +633,11 @@ struct DayCalendar: View {
     }
 
     private func eventColorKey(_ item: ScheduleItem) -> EventColorKey? {
-        if let calendar = item.googleCalendar, !calendar.isEmpty {
-            return .init(source: "google", calendar: calendar, event: item.id)
+        if let id = item.plannerEventId {
+            return .init(source: "planner", calendar: "planner", event: id)
+        }
+        if let calendar = item.googleColorCalendar ?? item.googleCalendar, !calendar.isEmpty {
+            return .init(source: "google", calendar: calendar, event: item.googleEventId ?? item.id)
         }
         guard item.id.hasPrefix("lifecore-") else { return nil }
         return .init(source: "local", calendar: "local", event: String(item.id.dropFirst("lifecore-".count)))
@@ -650,7 +730,7 @@ struct DayCalendar: View {
             .frame(maxWidth: 480)
             .frame(maxWidth: .infinity)
             Section(JapanTime.date(day)) {
-                if events.isEmpty && !loading && googleError == nil && localError == nil {
+                if events.isEmpty && !loading && googleError == nil && localError == nil && plannerError == nil {
                     Text("予定はありません").foregroundStyle(.secondary)
                 }
                 ForEach(events) { event in
@@ -710,17 +790,20 @@ struct DayCalendar: View {
         #endif
         if reset {
             googleEvents = []
+            plannerEvents = []
             localFeed = nil
         }
         googleError = nil
         localError = nil
+        plannerError = nil
         let request = UUID()
         requestID = request
         loading = true
         defer { if requestID == request { loading = false } }
         async let google = fetchGoogle(interval)
         async let local = fetchLocal(interval)
-        let (googleResult, localResult) = await (google, local)
+        async let planner = fetchPlanner(interval)
+        let (googleResult, localResult, plannerResult) = await (google, local, planner)
         guard !Task.isCancelled, period == interval, requestID == request else { return }
         switch googleResult {
         case .success(let items): googleEvents = items
@@ -731,6 +814,10 @@ struct DayCalendar: View {
             localFeed = feed
             updateTaskFeed(from: feed)
         case .failure(let error): localError = "LIFECOREの作業予定を取得できませんでした。\n" + error.localizedDescription
+        }
+        switch plannerResult {
+        case .success(let items): plannerEvents = items
+        case .failure(let error): plannerError = error.localizedDescription
         }
         Task { try? await loadSharedColors(interval) }
     }
@@ -743,12 +830,13 @@ struct DayCalendar: View {
 
     private func fetchGoogle(_ interval: DateInterval) async -> Result<[ScheduleItem], Error> {
         do {
-            let token = CalendarToken.read()
-            let items = interval.duration > 86400
-                ? try await CalendarConnection.fetch(token: token, interval: interval)
-                : try await CalendarConnection.fetch(token: token, now: interval.start)
-            return .success(items)
+            return .success(try await CalendarConnection.fetchAll(in: interval))
         } catch { return .failure(error) }
+    }
+
+    private func fetchPlanner(_ interval: DateInterval) async -> Result<[ScheduleItem], Error> {
+        do { return .success(try await TaskPlanning.plannerEvents(in: interval)) }
+        catch { return .failure(error) }
     }
 
     private func fetchLocal(_ interval: DateInterval) async -> Result<TaskPlanning.DayFeed, Error> {
@@ -963,11 +1051,15 @@ struct SchedulePlacement: View {
         availabilityFailed = false
         availabilityDay = day
         do {
-            async let google = CalendarConnection.fetch(token: CalendarToken.read(), now: day)
+            guard let interval = JapanTime.calendar.dateInterval(of: .day, for: day) else {
+                throw CalendarConnection.Failure.invalidData
+            }
+            async let google = CalendarConnection.fetchAll(in: interval)
             async let local = TaskPlanning.day(day)
-            let (googleItems, localFeed) = try await (google, local)
+            async let planner = TaskPlanning.plannerEvents(in: interval)
+            let (googleItems, localFeed, plannerItems) = try await (google, local, planner)
             try Task.checkCancellation()
-            availability = googleItems + localFeed.items.filter { !$0.marker }.compactMap(\.item)
+            availability = googleItems + plannerItems + localFeed.items.filter { !$0.marker }.compactMap(\.item)
         } catch {
             if !Task.isCancelled { availabilityFailed = true }
         }
