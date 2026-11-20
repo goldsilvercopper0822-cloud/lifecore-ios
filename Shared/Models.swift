@@ -11,6 +11,12 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     var googleEventId: String? = nil
     var googleColorCalendar: String? = nil
     var plannerEventId: String? = nil
+    var fixedPlannerEdit: FixedPlannerEdit? = nil
+
+    struct FixedPlannerEdit: Codable, Equatable {
+        let revision: Int
+        let sourceHash: String
+    }
 
     static func today(_ items: [Self], on date: Date = .now) -> [Self] {
         guard let day = JapanTime.calendar.dateInterval(of: .day, for: date) else { return [] }

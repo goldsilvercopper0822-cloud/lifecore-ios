@@ -40,14 +40,20 @@ enum TaskPlanning {
                 let start: CalendarConnection.Boundary
                 let end: CalendarConnection.Boundary
 
-                var item: ScheduleItem? {
+                let editable: Bool?
+                let edit_kind: String?
+
+                func item(fixedEdit: ScheduleItem.FixedPlannerEdit?) -> ScheduleItem? {
                     guard let startDate = start.parsed(), let endDate = end.parsed(),
                           endDate > startDate else { return nil }
                     return ScheduleItem(id: "planner-" + id, title: summary, start: startDate,
-                                        end: endDate, allDay: start.date != nil, plannerEventId: id)
+                                        end: endDate, allDay: start.date != nil, plannerEventId: id,
+                                        fixedPlannerEdit: editable == true && edit_kind == "fixed" ? fixedEdit : nil)
                 }
             }
             let items: [Event]
+            let revision: Int?
+            let source_hash: String?
         }
 
         do {
@@ -55,7 +61,13 @@ enum TaskPlanning {
                 .init(name: "start", value: dayString(interval.start)),
                 .init(name: "end", value: dayString(interval.end))
             ])
-            return feed.items.compactMap(\.item)
+            let fixedEdit: ScheduleItem.FixedPlannerEdit?
+            if let revision = feed.revision, let hash = feed.source_hash, !hash.isEmpty {
+                fixedEdit = .init(revision: revision, sourceHash: hash)
+            } else {
+                fixedEdit = nil
+            }
+            return feed.items.compactMap { $0.item(fixedEdit: fixedEdit) }
         } catch ServerTasks.Failure.http(404) {
             // Older servers do not expose the planner feed.
             return []

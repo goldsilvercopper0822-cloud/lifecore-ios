@@ -452,7 +452,7 @@ struct DayCalendar: View {
             return true
         }
         if parts[0] == "lifecore-calendar-move",
-           let original = googleEvents.first(where: { $0.id == String(parts[1]) }),
+           let original = (googleEvents + plannerEvents).first(where: { $0.id == String(parts[1]) }),
            GoogleCalendarMove.canOffer(original), original.start != start {
             saveDrop(taskID: nil, original: original, start: start)
             return true
