@@ -37,7 +37,7 @@ struct ServerTaskFocusSection: View {
         defer { busy = false }
         error = nil
         do {
-            let timer = try await HomeData.startExplicit(taskID: task.id)
+            let timer = try await HomeData.startExplicit(taskID: task.id, title: task.title)
             AppModel.shared.updateWatchFocus(timer)
             NotificationCenter.default.post(name: .init("LIFECOREFocusTimerChanged"), object: nil)
             await didStart()

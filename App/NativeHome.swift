@@ -70,15 +70,26 @@ enum HomeData {
         )
     }
 
-    static func startExplicit(taskID: Int) async throws -> Timer {
+    static func startExplicit(taskID: Int, title: String) async throws -> Timer {
         struct Context: Decodable {
             let signature: String?
             let canStart: Bool
-            let currentSession: Timer?
+            struct Session: Decodable {
+                let id: String
+                let taskId: Int
+                let status: String
+                let revision: Int
+                let workSeconds: Int
+            }
+
+            let currentSession: Session?
         }
         let context: Context = try await ServerTasks.send(path: "/api/now-action/tasks/\(taskID)/start-context")
         if let existing = context.currentSession, existing.taskId == taskID,
-           ["running", "paused", "break"].contains(existing.status) { return existing }
+           ["running", "paused", "break"].contains(existing.status) {
+            return Timer(id: existing.id, taskId: existing.taskId, taskTitle: title,
+                         status: existing.status, revision: existing.revision, workSeconds: existing.workSeconds)
+        }
         guard context.canStart, let signature = context.signature else {
             throw TaskPlanning.PlanningFailure.taskUpdated
         }
