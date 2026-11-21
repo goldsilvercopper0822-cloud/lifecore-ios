@@ -98,7 +98,11 @@ workflows:
       - name: Set build number for all targets
         script: agvtool new-version -all "$BUILD_NUMBER"
       - name: Create signed iOS package
-        script: xcode-project build-ipa --project LIFECORE.xcodeproj --scheme LIFECORE
+        script: |
+          if ! xcode-project build-ipa --project LIFECORE.xcodeproj --scheme LIFECORE; then
+            grep -E 'error:|signal [0-9]+|unable to type-check|killed' /tmp/xcodebuild_logs/*.log | cut -c1-700 | tail -40 || true
+            exit 65
+          fi
       - name: Verify iOS and Watch bundles in the signed package
         script: |
           python3 - <<'PY'
