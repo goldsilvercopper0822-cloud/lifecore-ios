@@ -3,8 +3,8 @@ import UserNotifications
 
 final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     @MainActor static let sharedRoute = RouteInbox()
-    static let importantCategory = "lifecore.important-task"
-    static let confirmedCategory = "lifecore.important-task.review"
+    nonisolated static let importantCategory = "lifecore.important-task"
+    nonisolated static let confirmedCategory = "lifecore.important-task.review"
     private static let reviewCompletionAction = "lifecore.task.review-completion"
 
     func application(_ application: UIApplication,
@@ -168,8 +168,8 @@ enum ServerImportantNotifications {
             let id: String
         }
         let complete: Bool
-        let delivery_enabled: Bool
-        let native_cleanup_scope: String
+        let deliveryEnabled: Bool
+        let nativeCleanupScope: String
         let items: [Item]
     }
 
@@ -185,7 +185,7 @@ enum ServerImportantNotifications {
     static func reconcile() async {
         let center = UNUserNotificationCenter.current()
         guard let active: Active = try? await ServerTasks.send(path: "/api/task-notifications/active"),
-              active.complete, active.delivery_enabled, active.native_cleanup_scope == "important_task",
+              active.complete, active.deliveryEnabled, active.nativeCleanupScope == "important_task",
               !Task.isCancelled else { return }
         let valid = Set(active.items.flatMap { $0.notifications.map(\.id) })
         let pending = await center.pendingNotificationRequests()

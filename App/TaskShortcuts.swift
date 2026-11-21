@@ -129,7 +129,7 @@ struct AddLIFECOREQuickNote: AppIntent {
     var text: String
 
     static var parameterSummary: some ParameterSummary {
-        Summary("即時メモに \(.$text) を保存")
+        Summary { \.$text }
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
