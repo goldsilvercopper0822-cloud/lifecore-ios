@@ -103,7 +103,15 @@ struct NativeHome: View {
     @State private var confirmFinish = false
     @State private var showOverdue = false
     @State private var showCandidates = false
-    @State private var schedule: [ScheduleItem] = []
+    @State private var scheduleDay: Date?
+    @State private var scheduleRequest = UUID()
+    @State private var googleSchedule: [ScheduleItem] = []
+    @State private var plannerSchedule: [ScheduleItem] = []
+    @State private var localSchedule: [ScheduleItem] = []
+
+    private var schedule: [ScheduleItem] {
+        ScheduleItem.today(googleSchedule + plannerSchedule + localSchedule)
+    }
     @State private var scheduleUnavailable = false
     @State private var completion: HomeData.Task?
     @StateObject private var taskChanges = ServerTaskListModel()
@@ -262,10 +270,10 @@ struct NativeHome: View {
 
     private var scheduleSection: some View {
         Section("今日の予定") {
-            ForEach(schedule.prefix(5)) { item in
+            ForEach(schedule) { item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    Text(item.title).font(.subheadline)
+                    ImportantTaskTitle(title: item.title, important: item.taskImportant == true).font(.subheadline)
                 }
             }
             if scheduleUnavailable {
@@ -370,13 +378,24 @@ struct NativeHome: View {
         #if DEBUG
         if ProcessInfo.processInfo.environment["LIFECORE_NATIVE_HOME_FIXTURE"] == "1" { return }
         #endif
-        let now = Date()
-        async let google = try? CalendarConnection.fetch(token: CalendarToken.read(), now: now)
-        async let local = try? TaskPlanning.day(now)
-        let (events, feed) = await (google, local)
-        guard !Task.isCancelled else { return }
-        schedule = ScheduleItem.today((events ?? []) + (feed?.items.compactMap(\.item) ?? []), on: now)
-        scheduleUnavailable = events == nil || feed == nil
+        guard let interval = JapanTime.calendar.dateInterval(of: .day, for: .now) else { return }
+        if scheduleDay != interval.start {
+            scheduleDay = interval.start
+            googleSchedule = []
+            plannerSchedule = []
+            localSchedule = []
+        }
+        let request = UUID()
+        scheduleRequest = request
+        async let google = try? CalendarConnection.fetchAll(in: interval)
+        async let planner = try? TaskPlanning.plannerEvents(in: interval)
+        async let local = try? TaskPlanning.events(in: interval)
+        let (events, frames, feed) = await (google, planner, local)
+        guard !Task.isCancelled, scheduleRequest == request else { return }
+        if let events { googleSchedule = events }
+        if let frames { plannerSchedule = frames }
+        if let feed { localSchedule = feed.items.compactMap(\.item) }
+        scheduleUnavailable = events == nil || frames == nil || feed == nil
     }
 
     private func refreshSnapshot() async {
