@@ -49,6 +49,10 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
         didReceive response: UNNotificationResponse
     ) async {
         let payload = response.notification.request.content.userInfo
+        if let taskID = ServerImportantNotifications.target(in: payload) {
+            await MainActor.run { Self.sharedRoute.alarmTaskKey = "server-\(taskID)" }
+            return
+        }
         if let notificationID = payload["notification_id"] as? String, !notificationID.isEmpty {
             await MainActor.run { Self.sharedRoute.notificationID = notificationID }
             return
@@ -154,3 +158,46 @@ actor ImportantNotifications {
     }
 }
 
+
+enum ServerImportantNotifications {
+    private struct Active: Decodable {
+        struct Item: Decodable {
+            let notifications: [Notice]
+        }
+        struct Notice: Decodable {
+            let id: String
+        }
+        let complete: Bool
+        let delivery_enabled: Bool
+        let native_cleanup_scope: String
+        let items: [Item]
+    }
+
+    static func target(in payload: [AnyHashable: Any]) -> Int? {
+        let tap = payload["tap"] as? [String: Any] ?? [:]
+        guard tap["screen"] as? String == "calendar",
+              let stage = tap["stage"] as? String, ["start", "end", "followup"].contains(stage),
+              let fingerprint = tap["fingerprint"] as? String, !fingerprint.isEmpty,
+              let id = tap["task_id"] as? Int, id > 0 else { return nil }
+        return id
+    }
+
+    static func reconcile() async {
+        let center = UNUserNotificationCenter.current()
+        guard let active: Active = try? await ServerTasks.send(path: "/api/task-notifications/active"),
+              active.complete, active.delivery_enabled, active.native_cleanup_scope == "important_task",
+              !Task.isCancelled else { return }
+        let valid = Set(active.items.flatMap { $0.notifications.map(\.id) })
+        let pending = await center.pendingNotificationRequests()
+        let delivered = await center.deliveredNotifications()
+        guard !Task.isCancelled else { return }
+        func obsolete(_ request: UNNotificationRequest) -> Bool {
+            let payload = request.content.userInfo
+            guard target(in: payload) != nil,
+                  let id = payload["notification_id"] as? String else { return false }
+            return !valid.contains(id)
+        }
+        center.removePendingNotificationRequests(withIdentifiers: pending.filter(obsolete).map(\.identifier))
+        center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request).filter(obsolete).map(\.identifier))
+    }
+}

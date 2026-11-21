@@ -220,6 +220,7 @@ struct LIFECOREApp: App {
                 model.syncWatch()
                 model.syncFocusActivity()
                 if model.connected { await model.refreshCalendar() }
+                await ServerImportantNotifications.reconcile()
             }
             .alert("LIFECORE", isPresented: Binding(
                 get: { model.alert != nil }, set: { if !$0 { model.alert = nil } }
