@@ -46,6 +46,7 @@ struct DayCalendar: View {
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
     @State private var showNewEvent = false
+    @State private var showWorkActuals = false
     @Environment(\.horizontalSizeClass) private var widthClass
 
     private struct DropPlacement: Identifiable {
@@ -116,6 +117,11 @@ struct DayCalendar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
+            Button("実績を表示", systemImage: "checkmark.circle") { showWorkActuals = true }
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
             if let colorImportResult {
                 Text(colorImportResult)
                     .font(.footnote)
@@ -258,6 +264,7 @@ struct DayCalendar: View {
             }
             .presentationDetents([.medium, .large])
         }
+        .sheet(isPresented: $showWorkActuals) { CalendarWorkActuals(day: day) }
         .sheet(isPresented: $showNewEvent) {
             NavigationStack {
                 NewCalendarEvent(day: day, items: calendarEvents) { date in
@@ -1282,6 +1289,77 @@ private struct NewCalendarEvent: View {
             didSave(start)
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct CalendarWorkActuals: View {
+    private struct Feed: Decodable {
+        let items: [Work]
+    }
+
+    private struct Work: Decodable, Identifiable {
+        let id: String
+        let summary: String
+        let start: CalendarConnection.Boundary
+        let end: CalendarConnection.Boundary
+        let seconds: Int
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var day: Date
+    @State private var records: [Work]?
+    @State private var error: String?
+
+    init(day: Date) { _day = State(initialValue: day) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                DatePicker("日付", selection: $day, displayedComponents: .date)
+                Section("確定した作業実績") {
+                    if let error {
+                        Text(error).foregroundStyle(.secondary)
+                    } else if let records {
+                        if records.isEmpty { Text("この日の作業実績はありません").foregroundStyle(.secondary) }
+                        ForEach(records) { record in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Label(record.summary, systemImage: "checkmark.circle.fill")
+                                    .foregroundStyle(.green)
+                                if let start = record.start.parsed(), let end = record.end.parsed() {
+                                    Text("\(JapanTime.clock(start))〜\(JapanTime.clock(end))")
+                                }
+                                Text("\(record.seconds / 60)分\(record.seconds % 60)秒")
+                            }
+                            .font(.subheadline)
+                        }
+                    } else {
+                        ProgressView("実績を取得中")
+                    }
+                }
+            }
+            .navigationTitle("作業実績")
+            .environment(\.timeZone, JapanTime.zone)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+            }
+            .task(id: TaskPlanning.dayString(day)) { await load() }
+            .refreshable { await load() }
+        }
+    }
+
+    private func load() async {
+        guard let interval = JapanTime.calendar.dateInterval(of: .day, for: day) else { return }
+        records = nil
+        error = nil
+        do {
+            let feed: Feed = try await ServerTasks.send(path: "/api/calendar-app/actual-events", query: [
+                .init(name: "start", value: TaskPlanning.dayString(interval.start)),
+                .init(name: "end", value: TaskPlanning.dayString(interval.end))
+            ])
+            if !Task.isCancelled, interval.contains(day) { records = feed.items }
+        } catch {
+            if !Task.isCancelled, interval.contains(day) { self.error = error.localizedDescription }
         }
     }
 }
