@@ -121,6 +121,63 @@ struct ChangeLIFECORETaskState: AppIntent {
     }
 }
 
+struct AddLIFECOREQuickNote: AppIntent {
+    static let title: LocalizedStringResource = "即時メモ"
+    static let openAppWhenRun = false
+
+    @Parameter(title: "メモ", requestValueDialog: "何をメモしますか？")
+    var text: String
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("即時メモに \(.$text) を保存")
+    }
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        do {
+            try QuickNote.save(text)
+            return .result(dialog: "即時メモに保存しました。")
+        } catch QuickNote.Validation.empty {
+            return .result(dialog: "メモの内容を入力してください。")
+        } catch {
+            return .result(dialog: "メモを保存できませんでした。")
+        }
+    }
+}
+
+struct QuickNote: Codable, Identifiable {
+    enum Validation: Error { case empty }
+
+    let id: UUID
+    let createdAt: Date
+    let text: String
+
+    private static var directory: URL {
+        URL.applicationSupportDirectory.appending(path: "QuickNotes", directoryHint: .isDirectory)
+    }
+
+    static func save(_ text: String) throws {
+        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !content.isEmpty else { throw Validation.empty }
+        let note = Self(id: UUID(), createdAt: .now, text: content)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(note).write(
+            to: directory.appending(path: note.id.uuidString), options: [.atomic]
+        )
+    }
+
+    static func all() throws -> [Self] {
+        let files: [URL]
+        do {
+            files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+        return try files.filter { UUID(uuidString: $0.lastPathComponent) != nil }
+            .map { try JSONDecoder().decode(Self.self, from: Data(contentsOf: $0)) }
+            .sorted { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
+    }
+}
+
 struct LIFECOREShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -134,6 +191,12 @@ struct LIFECOREShortcuts: AppShortcutsProvider {
             phrases: ["\(.applicationName)でタスクの状態を変更"],
             shortTitle: "タスクの状態を変更",
             systemImageName: "checkmark.circle"
+        )
+        AppShortcut(
+            intent: AddLIFECOREQuickNote(),
+            phrases: ["\(.applicationName)で即時メモ", "\(.applicationName)にメモする"],
+            shortTitle: "即時メモ",
+            systemImageName: "note.text"
         )
     }
 }

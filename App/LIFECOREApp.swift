@@ -39,6 +39,8 @@ struct LIFECOREApp: App {
     @State private var showSchedule = false
     @State private var showSidebar = true
     @State private var showMenu = false
+    @State private var showQuickNotes = false
+    @State private var openQuickNotesAfterMenu = false
     @State private var showNotificationSettings = false
     @State private var openNotificationSettingsAfterMenu = false
     @State private var availableWidth: CGFloat = 0
@@ -170,7 +172,12 @@ struct LIFECOREApp: App {
                         }
                 }
             }
+            .sheet(isPresented: $showQuickNotes) { QuickNotesScreen() }
             .sheet(isPresented: $showMenu, onDismiss: {
+                if openQuickNotesAfterMenu {
+                    openQuickNotesAfterMenu = false
+                    showQuickNotes = true
+                }
                 guard openNotificationSettingsAfterMenu else { return }
                 openNotificationSettingsAfterMenu = false
                 showNotificationSettings = true
@@ -272,7 +279,15 @@ struct LIFECOREApp: App {
 
     private var appMenu: some View {
         MainAppMenu(items: [
-            .init(title: "タスクを追加", icon: "plus.circle", selected: false, action: openTaskCreation)
+            .init(title: "タスクを追加", icon: "plus.circle", selected: false, action: openTaskCreation),
+            .init(title: "即時メモ", icon: "note.text", selected: false) {
+                if showMenu {
+                    openQuickNotesAfterMenu = true
+                    showMenu = false
+                } else {
+                    showQuickNotes = true
+                }
+            }
         ] + Tab.allCases.map { section in
             .init(title: section.title, icon: section.icon, selected: section == tab && mainWeb == nil) {
                 showMenu = false
@@ -423,5 +438,67 @@ private struct TopPickerStyle: ViewModifier {
             .frame(maxWidth: .infinity)
             .background(.bar)
             .overlay(alignment: .bottom) { Divider() }
+    }
+}
+
+private struct QuickNotesScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var draft = ""
+    @State private var notes: [QuickNote] = []
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    TextField("何をメモしますか？", text: $draft, axis: .vertical)
+                        .lineLimit(3...8)
+                    Button("保存", systemImage: "checkmark", action: save)
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if let error { Text(error).foregroundStyle(.secondary) }
+                Section("保存したメモ") {
+                    if notes.isEmpty && error == nil {
+                        Text("まだメモはありません").foregroundStyle(.secondary)
+                    }
+                    ForEach(notes) { note in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(note.text).textSelection(.enabled)
+                            Text(note.createdAt, format: .dateTime.month().day().hour().minute())
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("即時メモ")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+            }
+            .task(id: scenePhase) {
+                if scenePhase == .active { reload() }
+            }
+            .refreshable { reload() }
+        }
+    }
+
+    private func save() {
+        do {
+            try QuickNote.save(draft)
+            draft = ""
+            reload()
+        } catch {
+            self.error = "メモを保存できませんでした。"
+        }
+    }
+
+    private func reload() {
+        do {
+            notes = try QuickNote.all()
+            error = nil
+        } catch {
+            self.error = "保存したメモを読み込めませんでした。"
+        }
     }
 }
