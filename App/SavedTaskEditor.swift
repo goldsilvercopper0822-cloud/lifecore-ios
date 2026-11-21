@@ -368,7 +368,7 @@ struct QuickImportantButton: View {
     private struct Update: Encodable {
         let expected_revision: Int
         let important: Bool
-        let request_id: UUID
+        let request_id: String
     }
 
     @State private var snapshot: Importance?
@@ -409,7 +409,8 @@ struct QuickImportantButton: View {
         error = nil
         defer { saving = false }
         do {
-            let update = Update(expected_revision: snapshot.revision, important: !snapshot.important, request_id: UUID())
+            let update = Update(expected_revision: snapshot.revision, important: !snapshot.important,
+                                request_id: UUID().uuidString.lowercased())
             let saved: Importance = try await ServerTasks.send(path: endpoint, method: "PATCH",
                 body: JSONEncoder().encode(update))
             guard saved.task_id == taskID, saved.important == update.important else {
