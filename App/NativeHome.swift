@@ -73,13 +73,13 @@ enum HomeData {
     static func startExplicit(taskID: Int) async throws -> Timer {
         struct Context: Decodable {
             let signature: String?
-            let can_start: Bool
-            let current_session: Timer?
+            let canStart: Bool
+            let currentSession: Timer?
         }
         let context: Context = try await ServerTasks.send(path: "/api/now-action/tasks/\(taskID)/start-context")
-        if let existing = context.current_session, existing.taskId == taskID,
+        if let existing = context.currentSession, existing.taskId == taskID,
            ["running", "paused", "break"].contains(existing.status) { return existing }
-        guard context.can_start, let signature = context.signature else {
+        guard context.canStart, let signature = context.signature else {
             throw TaskPlanning.PlanningFailure.taskUpdated
         }
         return try await ServerTasks.send(path: "/api/now-action/start", method: "POST",
