@@ -10,7 +10,7 @@ struct WeekTimeline: View {
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
     let updateDropSurface: (CalendarDropSurface) -> Void
-    let previewDrag: (String, CGPoint?) -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 54

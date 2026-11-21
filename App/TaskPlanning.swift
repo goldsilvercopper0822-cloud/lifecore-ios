@@ -1,6 +1,8 @@
 import Foundation
 
 enum TaskPlanning {
+    static let defaultPlacementDuration: TimeInterval = 30 * 60
+
     struct UnscheduledTask: Decodable, Identifiable, Hashable {
         let taskId: Int
         let summary: String

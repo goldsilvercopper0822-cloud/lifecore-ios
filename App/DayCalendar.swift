@@ -45,6 +45,7 @@ struct DayCalendar: View {
     @State private var displayedEvent: ScheduleItem?
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
+    @State private var showNewEvent = false
     @Environment(\.horizontalSizeClass) private var widthClass
 
     private struct DropPlacement: Identifiable {
@@ -107,6 +108,8 @@ struct DayCalendar: View {
                         Text("この端末に保存された色を、共有の色が未設定の予定に反映します。")
                     }
                 }
+                Button("予定を追加", systemImage: "plus") { showNewEvent = true }
+                    .labelStyle(.iconOnly)
                 Link(destination: LIFECOREPanel.calendar.url) {
                     Label("Webカレンダー", systemImage: "safari").labelStyle(.iconOnly)
                 }
@@ -194,9 +197,20 @@ struct DayCalendar: View {
             GeometryReader { proxy in
                 if let point = dragPosition {
                     let origin = proxy.frame(in: .global).origin
+                    if let surface = dropSurface, let start = surface.date(at: point),
+                       let column = surface.days.firstIndex(where: { JapanTime.calendar.isDate($0, inSameDayAs: start) }) {
+                        let elapsed = start.timeIntervalSince(surface.days[column])
+                        let height = min(dragDuration, 86400 - elapsed) / 3600 * surface.hourHeight
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(.blue.opacity(0.22))
+                            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.blue, style: StrokeStyle(lineWidth: 2, dash: [5, 3])) }
+                            .frame(width: max(1, surface.columnWidth - 4), height: max(1, height))
+                            .position(x: surface.frame.minX - origin.x + surface.gutter + (CGFloat(column) + 0.5) * surface.columnWidth,
+                                      y: surface.frame.minY - origin.y + elapsed / 3600 * surface.hourHeight + height / 2)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(dragTitle).lineLimit(1)
-                        Text(dropSurface?.date(at: point).map { dateAndTime($0) } ?? "時間枠へ移動")
+                        Text(dropSurface?.date(at: point).map { dateAndTime($0) + "〜" + JapanTime.clock($0.addingTimeInterval(dragDuration)) } ?? "時間枠へ移動")
                             .font(.caption)
                     }
                     .font(.subheadline.weight(.semibold))
@@ -243,6 +257,14 @@ struct DayCalendar: View {
                 refreshAfterSave(savedDate)
             }
             .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showNewEvent) {
+            NavigationStack {
+                NewCalendarEvent(day: day, items: calendarEvents) { date in
+                    showNewEvent = false
+                    refreshAfterSave(date)
+                }
+            }
         }
         .sheet(item: $placement) { selection in
             NavigationStack {
@@ -381,7 +403,7 @@ struct DayCalendar: View {
                         LongPressGesture(minimumDuration: 0.4)
                             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                             .onChanged { value in
-                                if case .second(true, let drag) = value { previewDrag(task.summary, drag?.location) }
+                                if case .second(true, let drag) = value { previewDrag(task.summary, drag?.location, duration: TaskPlanning.defaultPlacementDuration) }
                             }
                             .onEnded { value in
                                 guard case .second(true, let drag) = value else { dragPosition = nil; return }
@@ -431,7 +453,10 @@ struct DayCalendar: View {
         }
     }
 
-    private func previewDrag(_ title: String, _ point: CGPoint?) {
+    @State private var dragDuration: TimeInterval = TaskPlanning.defaultPlacementDuration
+
+    private func previewDrag(_ title: String, _ point: CGPoint?, duration: TimeInterval) {
+        dragDuration = duration
         dragTitle = title
         dragPosition = point
     }
@@ -482,7 +507,7 @@ struct DayCalendar: View {
                     guard SchedulePlacement.canSave(detail, original: original) else {
                         throw TaskPlanning.PlanningFailure.taskUpdated
                     }
-                    let duration = original.map { $0.end.timeIntervalSince($0.start) } ?? 1800
+                    let duration = original.map { $0.end.timeIntervalSince($0.start) } ?? TaskPlanning.defaultPlacementDuration
                     let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: start,
                                                                  end: start.addingTimeInterval(duration))
                     try await TaskPlanning.schedule(taskID, update: update)
@@ -979,7 +1004,7 @@ struct SchedulePlacement: View {
         self.didSave = didSave
         let start = proposedStart ?? JapanTime.calendar.date(byAdding: .hour, value: 9, to: day) ?? day
         _start = State(initialValue: start)
-        _end = State(initialValue: start.addingTimeInterval(original.map { $0.end.timeIntervalSince($0.start) } ?? 30 * 60))
+        _end = State(initialValue: start.addingTimeInterval(original.map { $0.end.timeIntervalSince($0.start) } ?? TaskPlanning.defaultPlacementDuration))
     }
 
     var body: some View {
@@ -989,6 +1014,10 @@ struct SchedulePlacement: View {
             Section {
                 DatePicker("開始", selection: Binding(get: { start }, set: moveStart))
                 DatePicker("終了", selection: $end)
+            }
+            Section("配置プレビュー") {
+                CalendarPlacementPreview(start: start, end: end, items: (availabilityDay == day ? availability : nil)?
+                    .filter { $0.id != original?.id }, unavailable: availabilityFailed)
             }
             Section("空き時間の候補") {
                 if availabilityDay != day || availability == nil && !availabilityFailed {
@@ -1036,7 +1065,7 @@ struct SchedulePlacement: View {
     private func moveStart(to date: Date) {
         let duration = end.timeIntervalSince(start)
         start = date
-        end = date.addingTimeInterval(duration > 0 ? duration : 30 * 60)
+        end = date.addingTimeInterval(duration > 0 ? duration : TaskPlanning.defaultPlacementDuration)
     }
 
     private func loadAvailability(_ day: Date) async {
@@ -1111,6 +1140,131 @@ struct SchedulePlacement: View {
         } catch let failure as ServerTasks.Failure {
             if case .conflict = failure { self.detail = nil }
             error = failure.localizedDescription
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct CalendarPlacementPreview: View {
+    let start: Date
+    let end: Date
+    let items: [ScheduleItem]?
+    var unavailable = false
+
+    var body: some View {
+        if end > start {
+            let day = JapanTime.calendar.startOfDay(for: start)
+            let lower = max(day, start.addingTimeInterval(-1800))
+            let upper = end.addingTimeInterval(1800)
+            let window = DateInterval(start: lower, end: upper)
+            let overlaps = (items ?? []).contains { !$0.allDay && $0.start < end && $0.end > start }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(JapanTime.date(start) + " " + JapanTime.clock(start) + " 〜 "
+                     + (JapanTime.calendar.isDate(end, inSameDayAs: start) ? "" : JapanTime.date(end) + " ")
+                     + JapanTime.clock(end))
+                    .font(.subheadline.monospacedDigit())
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.08))
+                        ForEach((items ?? []).filter { !$0.allDay && $0.start < upper && $0.end > lower }) { item in
+                            block(from: item.start, to: item.end, in: window, width: geometry.size.width)
+                                .fill(.secondary.opacity(0.28))
+                                .frame(height: 40)
+                        }
+                        block(from: start, to: end, in: window, width: geometry.size.width)
+                            .stroke(overlaps ? Color.orange : Color.accentColor,
+                                    style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                            .frame(height: 36)
+                    }
+                }
+                .frame(height: 42)
+                .accessibilityHidden(true)
+                if items == nil {
+                    Text(unavailable ? "既存予定との重なりを確認できません" : "既存予定を確認中")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                else if overlaps { Label("既存の予定と重なります", systemImage: "exclamationmark.triangle").font(.caption) }
+            }
+        }
+    }
+
+    private func block(from: Date, to: Date, in window: DateInterval, width: CGFloat) -> Path {
+        let x = max(0, from.timeIntervalSince(window.start) / window.duration) * width
+        let right = min(1, to.timeIntervalSince(window.start) / window.duration) * width
+        return Path(roundedRect: CGRect(x: x, y: 2, width: max(0, right - x), height: 32),
+                    cornerRadius: 4)
+    }
+}
+
+private struct NewCalendarEvent: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var start: Date
+    @State private var end: Date
+    @State private var saving = false
+    @State private var error: String?
+    @State private var creationID = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    @State private var previewItems: [ScheduleItem]?
+    @State private var previewFailed = false
+    let didSave: (Date) -> Void
+
+    init(day: Date, items: [ScheduleItem], didSave: @escaping (Date) -> Void) {
+        let start = JapanTime.calendar.startOfDay(for: day).addingTimeInterval(9 * 3600)
+        _start = State(initialValue: start)
+        _end = State(initialValue: start.addingTimeInterval(3600))
+        _previewItems = State(initialValue: items)
+        self.didSave = didSave
+    }
+
+    var body: some View {
+        Form {
+            TextField("予定名", text: $title)
+            DatePicker("開始", selection: Binding(get: { start }, set: { date in
+                end = date.addingTimeInterval(max(60, end.timeIntervalSince(start)))
+                start = date
+            }))
+            DatePicker("終了", selection: $end)
+            Section("配置プレビュー") {
+                CalendarPlacementPreview(start: start, end: end, items: previewItems, unavailable: previewFailed)
+            }
+            if let error { Text(error).foregroundStyle(.secondary) }
+        }
+        .navigationTitle("予定を追加")
+        .environment(\.timeZone, JapanTime.zone)
+        .interactiveDismissDisabled(saving)
+        .task(id: JapanTime.calendar.startOfDay(for: start)) {
+            guard let range = JapanTime.calendar.dateInterval(of: .day, for: start) else { return }
+            previewFailed = false
+            previewItems = nil
+            async let google = CalendarConnection.fetchAll(in: range)
+            async let planner = TaskPlanning.plannerEvents(in: range)
+            async let local = TaskPlanning.events(in: range)
+            do {
+                let (googleItems, plannerItems, localFeed) = try await (google, planner, local)
+                let items = googleItems + plannerItems + localFeed.items.compactMap(\.item)
+                if !Task.isCancelled { previewItems = items }
+            } catch {
+                if !Task.isCancelled { previewFailed = true }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() }.disabled(saving) }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(saving ? "保存中" : "保存") { Task { await save() } }
+                    .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || end <= start)
+            }
+        }
+    }
+
+    private func save() async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        error = nil
+        do {
+            try await CalendarConnection.create(title: title, start: start, end: end, id: creationID)
+            didSave(start)
         } catch {
             self.error = error.localizedDescription
         }

@@ -55,19 +55,19 @@ enum CalendarConnection {
         try await fetch(makeRequest(token: token, interval: interval))
     }
 
-    static func fetchAll(in interval: DateInterval) async throws -> [ScheduleItem] {
-        struct Calendars: Decodable {
-            struct Calendar: Decodable {
-                let id: String
-                let role: String
-                let primary: Bool?
-            }
-            let connected: Bool
-            let writeEnabled: Bool
-            let selected: String?
-            let items: [Calendar]
+    private struct Calendars: Decodable {
+        struct Calendar: Decodable {
+            let id: String
+            let role: String
+            let primary: Bool?
         }
+        let connected: Bool
+        let writeEnabled: Bool
+        let selected: String?
+        let items: [Calendar]
+    }
 
+    static func fetchAll(in interval: DateInterval) async throws -> [ScheduleItem] {
         let calendars: Calendars = try await ServerTasks.send(path: "/api/calendar-app/calendars")
         guard calendars.connected else { throw Failure.googleReconnect }
         let formatter = ISO8601DateFormatter()
@@ -92,6 +92,31 @@ enum CalendarConnection {
             for try await events in group { items.append(contentsOf: events) }
             return items
         }
+    }
+
+    static func create(title: String, start: Date, end: Date, id: String) async throws {
+        struct Payload: Encodable {
+            struct Moment: Encodable { let dateTime: String }
+            let summary: String
+            let start: Moment
+            let end: Moment
+            let create_id: String
+        }
+        struct Receipt: Decodable { let id: String }
+
+        let calendars: Calendars = try await ServerTasks.send(path: "/api/calendar-app/calendars")
+        guard calendars.connected else { throw Failure.googleReconnect }
+        let owned = calendars.items.filter { $0.role == "owner" }
+        guard calendars.writeEnabled,
+              let target = owned.first(where: { $0.id == calendars.selected })
+                ?? owned.first(where: { $0.primary == true }) else { throw Failure.forbidden }
+        let formatter = ISO8601DateFormatter()
+        let payload = Payload(summary: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                              start: .init(dateTime: formatter.string(from: start)),
+                              end: .init(dateTime: formatter.string(from: end)), create_id: id)
+        let receipt: Receipt = try await ServerTasks.send(path: "/api/calendar-app/events", method: "POST",
+            query: [.init(name: "calendar", value: target.id)], body: JSONEncoder().encode(payload))
+        guard receipt.id == "lc" + id else { throw Failure.invalidData }
     }
 
     private static func fetch(_ request: URLRequest) async throws -> [ScheduleItem] {

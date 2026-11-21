@@ -61,7 +61,7 @@ struct DayTimeline: View {
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
     let updateDropSurface: (CalendarDropSurface) -> Void
-    let previewDrag: (String, CGPoint?) -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 60
@@ -205,7 +205,7 @@ struct CalendarEventCard: View {
 
 struct CalendarWorkDrag: ViewModifier {
     let item: ScheduleItem
-    let previewDrag: (String, CGPoint?) -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
 
     func body(content: Content) -> some View {
@@ -214,13 +214,13 @@ struct CalendarWorkDrag: ViewModifier {
                 LongPressGesture(minimumDuration: 0.4)
                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
                     .onChanged { value in
-                        if case .second(true, let drag) = value { previewDrag(item.title, drag?.location) }
+                        if case .second(true, let drag) = value { previewDrag(item.title, drag?.location, item.end.timeIntervalSince(item.start)) }
                     }
                     .onEnded { value in
                         if case .second(true, let drag) = value {
                             finishDrag("lifecore-calendar-move:" + item.id, drag?.location)
                         } else {
-                            previewDrag(item.title, nil)
+                            previewDrag(item.title, nil, item.end.timeIntervalSince(item.start))
                         }
                     }
             )
