@@ -307,30 +307,7 @@ struct SavedTaskEditor: View {
         var due = Date.now
     }
 
-    fileprivate struct Snapshot: Decodable {
-        func toggleImportant() async throws {
-            guard task.approved, restoreValidationOnly != true else {
-                throw ServerTasks.Failure.invalidResponse
-            }
-            var body: [String: Any] = [
-                "request_id": UUID().uuidString, "expected_signature": signature,
-                "title": task.title, "description": description,
-                "priority": plan.priority == "高" ? "中" : "高",
-                "category": plan.category, "project": plan.project,
-                "state": task.effectiveWorkState, "deadline": ["mode": "keep"]
-            ]
-            body["owner"] = task.owner
-            body["waiting_reason"] = task.waitingReason
-            body["waiting_for"] = task.waitingFor
-            body["follow_up_date"] = task.followUpDate
-            body["estimated_minutes"] = plan.estimatedMinutes
-            body["project_id"] = task.businessLink?.projectId
-            struct Receipt: Decodable { let id: Int }
-            let receipt: Receipt = try await ServerTasks.send(path: "/api/tasks/\(task.id)/editor",
-                method: "PATCH", body: JSONSerialization.data(withJSONObject: body))
-            guard receipt.id == task.id else { throw ServerTasks.Failure.invalidResponse }
-        }
-
+    private struct Snapshot: Decodable {
         struct Task: Decodable {
             struct BusinessLink: Decodable { let projectId: String? }
             let id: Int
@@ -382,7 +359,19 @@ struct ImportantTaskTitle: View {
 struct QuickImportantButton: View {
     let taskID: Int
     let didSave: () async -> Void
-    @State private var snapshot: SavedTaskEditor.Snapshot?
+    private struct Importance: Decodable {
+        let task_id: Int
+        let important: Bool
+        let revision: Int
+    }
+
+    private struct Update: Encodable {
+        let expected_revision: Int
+        let important: Bool
+        let request_id: UUID
+    }
+
+    @State private var snapshot: Importance?
     @State private var saving = false
     @State private var error: String?
 
@@ -391,22 +380,23 @@ struct QuickImportantButton: View {
             Button {
                 Task { await toggle() }
             } label: {
-                let important = snapshot?.plan.priority == "高"
+                let important = snapshot?.important == true
                 Label(important ? "重要を解除" : "重要にする",
                       systemImage: important ? "flag.fill" : "flag")
                     .foregroundStyle(important ? Color.red : Color.accentColor)
             }
-            .disabled(saving || snapshot?.task.id != taskID ||
-                      snapshot?.task.approved != true || snapshot?.restoreValidationOnly == true)
+            .disabled(saving || snapshot?.task_id != taskID)
             if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
         }
         .task(id: taskID) { await load() }
     }
 
+    private var endpoint: String { "/api/tasks/\(taskID)/importance" }
+
     private func load() async {
         do {
-            let value: SavedTaskEditor.Snapshot = try await ServerTasks.send(path: "/api/tasks/\(taskID)/editor")
-            guard !Task.isCancelled, value.task.id == taskID else { return }
+            let value: Importance = try await ServerTasks.send(path: endpoint)
+            guard !Task.isCancelled, value.task_id == taskID else { return }
             snapshot = value
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
@@ -414,13 +404,18 @@ struct QuickImportantButton: View {
     }
 
     private func toggle() async {
-        guard let snapshot, !saving else { return }
+        guard let snapshot, snapshot.task_id == taskID, !saving else { return }
         saving = true
         error = nil
         defer { saving = false }
         do {
-            try await snapshot.toggleImportant()
-            await load()
+            let update = Update(expected_revision: snapshot.revision, important: !snapshot.important, request_id: UUID())
+            let saved: Importance = try await ServerTasks.send(path: endpoint, method: "PATCH",
+                body: JSONEncoder().encode(update))
+            guard saved.task_id == taskID, saved.important == update.important else {
+                throw ServerTasks.Failure.invalidResponse
+            }
+            self.snapshot = saved
             await didSave()
         } catch {
             self.error = error.localizedDescription
