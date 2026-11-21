@@ -10,6 +10,7 @@ struct TaskList: View {
     let openFullTaskScreen: () -> Void
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: TaskItem?
+    @State private var showShoppingList = false
     @State private var importantOnly = false
     @State private var scope: TaskListScope = .open
     @State private var search = ""
@@ -228,9 +229,14 @@ struct TaskList: View {
                 Button("タスク管理", systemImage: "list.bullet.rectangle", action: openFullTaskScreen)
             }
             ToolbarItem(placement: .primaryAction) {
+                Button("買い物リスト", systemImage: "cart") { showShoppingList = true }
+                    .accessibilityIdentifier("task-shopping-list")
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button("タスクを追加", systemImage: "plus") { editing = TaskItem() }
             }
         }
+        .sheet(isPresented: $showShoppingList) { ShoppingList() }
         .sheet(item: $editing) { task in
             TaskEditor(initial: task, taxonomy: taxonomy) { draft in
                 if model.storeTask(draft) {
@@ -733,5 +739,84 @@ private struct CaptureContent: View {
             Image(uiImage: image).resizable().scaledToFit()
                 .accessibilityLabel("添付画像")
         }
+    }
+}
+
+private struct ShoppingList: View {
+    private struct Item: Codable, Identifiable {
+        var id = UUID()
+        let name: String
+        var purchased = false
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("lifecore.shopping-list.v1") private var stored = Data()
+    @State private var name = ""
+
+    private var items: [Item] {
+        (try? JSONDecoder().decode([Item].self, from: stored)) ?? []
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                HStack {
+                    TextField("買うもの", text: $name)
+                        .submitLabel(.done)
+                        .onSubmit(add)
+                    Button("追加", systemImage: "plus", action: add)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .disabled(trimmedName.isEmpty)
+                }
+                Section("買うもの") {
+                    let remaining = items.filter { !$0.purchased }
+                    if remaining.isEmpty {
+                        Text("買うものはありません").foregroundStyle(.secondary)
+                    }
+                    ForEach(remaining, content: row)
+                }
+                let purchased = items.filter { $0.purchased }
+                if !purchased.isEmpty {
+                    Section("購入済み") { ForEach(purchased, content: row) }
+                }
+            }
+            .navigationTitle("買い物リスト")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private func row(_ item: Item) -> some View {
+        Button {
+            save(items.map { current in
+                guard current.id == item.id else { return current }
+                var updated = current
+                updated.purchased.toggle()
+                return updated
+            })
+        } label: {
+            Label(item.name, systemImage: item.purchased ? "checkmark.circle.fill" : "circle")
+                .strikethrough(item.purchased)
+        }
+        .accessibilityHint(item.purchased ? "買うものに戻す" : "購入済みにする")
+        .swipeActions {
+            Button("削除", role: .destructive) { save(items.filter { $0.id != item.id }) }
+        }
+    }
+
+    private func add() {
+        guard !trimmedName.isEmpty else { return }
+        save(items + [Item(name: trimmedName)])
+        name = ""
+    }
+
+    private func save(_ items: [Item]) {
+        if let data = try? JSONEncoder().encode(items) { stored = data }
     }
 }
