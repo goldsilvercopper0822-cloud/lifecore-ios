@@ -166,7 +166,7 @@ struct NativeHome: View {
         ), titleVisibility: .visible, presenting: completion) { task in
             Button("完了にする") { complete(task) }
         } message: { task in
-            Text(task.title)
+            ImportantTaskTitle(title: task.title, important: task.important == true)
         }
 
     }
@@ -297,7 +297,7 @@ struct NativeHome: View {
     private func taskRow(_ task: HomeData.Task) -> some View {
         Button { openTask(task.id) } label: {
             HStack {
-                Text(task.title).foregroundStyle(.primary)
+                ImportantTaskTitle(title: task.title, important: task.important == true).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 if task.important == true {
                     Text("重要").font(.caption.weight(.semibold)).foregroundStyle(.orange)

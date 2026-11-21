@@ -19,7 +19,7 @@ struct TodayScreen: View {
                                 .font(.subheadline.monospacedDigit())
                                 .foregroundStyle(.indigo)
                                 .frame(minWidth: 42, alignment: .leading)
-                            Text(event.title)
+                            ImportantTaskTitle(title: event.title, important: event.taskImportant == true)
                         }
                         .padding(.vertical, 3)
                     }

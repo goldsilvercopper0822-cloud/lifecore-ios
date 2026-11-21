@@ -187,7 +187,7 @@ struct CalendarEventCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(item.title).font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
+            ImportantTaskTitle(title: item.title, important: item.taskImportant == true).font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
             if showsTime {
                 Text(item.timeLabel).font(.caption2).foregroundStyle(.secondary)
             }

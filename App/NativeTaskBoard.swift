@@ -100,7 +100,7 @@ struct NativeTaskBoard: View {
         .navigationDestination(for: ServerTask.self) { task in
             List {
                 Section {
-                    Text(task.title).font(.headline)
+                    ImportantTaskTitle(title: task.title, important: task.important).font(.headline)
                     LabeledContent("状態", value: task.stateLabel)
                     if let owner = task.owner, !owner.isEmpty { LabeledContent("担当", value: owner) }
                     if let deadline = task.deadlineLabel, !deadline.isEmpty { LabeledContent("期限", value: deadline) }
@@ -154,7 +154,7 @@ struct NativeTaskBoard: View {
         VStack(alignment: .leading, spacing: 8) {
             NavigationLink(value: task) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(task.title).font(.subheadline.weight(.semibold))
+                    ImportantTaskTitle(title: task.title, important: task.important).font(.subheadline.weight(.semibold))
                     if let deadline = task.deadlineLabel, !deadline.isEmpty {
                         Text(deadline).font(.caption)
                             .foregroundStyle(task.isOverdue == true ? Color.red : Color.secondary)
@@ -331,7 +331,7 @@ struct TaskStateEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Text(task.title).font(.headline)
+                ImportantTaskTitle(title: task.title, important: task.important).font(.headline)
                 Picker("状態", selection: $state) {
                     ForEach(ServerWorkState.allCases) { state in Text(state.title).tag(state) }
                 }

@@ -403,7 +403,7 @@ struct TaskList: View {
 
     private func taskTitle(_ task: ServerTask) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(task.title)
+            ImportantTaskTitle(title: task.title, important: task.important)
             HStack {
                 if task.important {
                     Label("重要", systemImage: "flag.fill").foregroundStyle(.orange)
@@ -471,7 +471,7 @@ struct TaskList: View {
     private func row(_ task: TaskItem) -> some View {
         taskLink(.local(task.id), value: task.id) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(task.title)
+                ImportantTaskTitle(title: task.title, important: task.important)
                 HStack {
                     if task.important {
                         Label("重要", systemImage: "flag.fill").foregroundStyle(.orange)

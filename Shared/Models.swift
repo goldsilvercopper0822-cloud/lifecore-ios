@@ -11,6 +11,8 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     var googleEventId: String? = nil
     var googleColorCalendar: String? = nil
     var plannerEventId: String? = nil
+    var taskImportant: Bool? = nil
+    var linkedTaskID: Int? = nil
     var fixedPlannerEdit: FixedPlannerEdit? = nil
 
     struct FixedPlannerEdit: Codable, Equatable {

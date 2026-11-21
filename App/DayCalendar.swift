@@ -309,7 +309,12 @@ struct DayCalendar: View {
 
     private func eventDetail(_ event: ScheduleItem, close: @escaping () -> Void) -> some View {
         List {
-            Text(event.title).font(.headline)
+            ImportantTaskTitle(title: event.title, important: event.taskImportant == true).font(.headline)
+            if let id = event.linkedTaskID ?? CalendarWorkDrag.taskID(event) {
+                QuickImportantButton(taskID: id) {
+                    refreshAfterSave(event.start)
+                }
+            }
             if let id = CalendarWorkDrag.taskID(event) {
                 let task = TaskPlanning.UnscheduledTask(taskId: id, summary: event.title, deadlineDate: nil)
                 NavigationLink {
@@ -384,7 +389,7 @@ struct DayCalendar: View {
                 ForEach(taskFeed?.unscheduled ?? []) { task in
                     Button { choose(task) } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(task.summary).foregroundStyle(.primary)
+                            ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
                             if let category = task.category, !category.isEmpty {
                                 Label(category, systemImage: "circle.fill")
                                     .font(.caption)
@@ -763,7 +768,11 @@ struct DayCalendar: View {
                         LabeledContent {
                             Text(event.timeLabel)
                         } label: {
-                            Label(event.title, systemImage: "circle.fill")
+                            Label {
+                                ImportantTaskTitle(title: event.title, important: event.taskImportant == true)
+                            } icon: {
+                                Image(systemName: "circle.fill")
+                            }
                                 .labelStyle(.titleAndIcon)
                                 .foregroundStyle(eventColor(event))
                         }
@@ -951,7 +960,7 @@ private struct CalendarTaskSheet: View {
                         selectedTask = task
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(task.summary).foregroundStyle(.primary)
+                            ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
                             if let deadline = task.deadlineDate {
                                 Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
                             }

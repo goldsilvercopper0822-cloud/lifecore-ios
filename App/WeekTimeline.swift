@@ -91,7 +91,7 @@ struct WeekTimeline: View {
                             VStack(spacing: 2) {
                                 ForEach(column.allDay) { item in
                                     Button { openEvent(item) } label: {
-                                        Text(item.title)
+                                        ImportantTaskTitle(title: item.title, important: item.taskImportant == true)
                                             .font(.caption2)
                                             .lineLimit(1)
                                             .padding(.vertical, 5)

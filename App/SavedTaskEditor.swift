@@ -48,6 +48,10 @@ struct SavedTaskEditor: View {
                     if draft.hasClock { DatePicker("時刻", selection: $draft.due, displayedComponents: .hourAndMinute) }
                 }
             }
+            QuickImportantButton(taskID: task.id) {
+                await didSave()
+                await load()
+            }
             fieldRow(.priority, "重要度", value: snapshot == nil ? task.priority : original.priority) {
                 Picker("重要度", selection: $draft.priority) {
                     ForEach(["未設定", "低", "中", "高"], id: \.self) { Text($0).tag($0) }
@@ -303,7 +307,30 @@ struct SavedTaskEditor: View {
         var due = Date.now
     }
 
-    private struct Snapshot: Decodable {
+    fileprivate struct Snapshot: Decodable {
+        func toggleImportant() async throws {
+            guard task.approved, restoreValidationOnly != true else {
+                throw ServerTasks.Failure.invalidResponse
+            }
+            var body: [String: Any] = [
+                "request_id": UUID().uuidString, "expected_signature": signature,
+                "title": task.title, "description": description,
+                "priority": plan.priority == "高" ? "中" : "高",
+                "category": plan.category, "project": plan.project,
+                "state": task.effectiveWorkState, "deadline": ["mode": "keep"]
+            ]
+            body["owner"] = task.owner
+            body["waiting_reason"] = task.waitingReason
+            body["waiting_for"] = task.waitingFor
+            body["follow_up_date"] = task.followUpDate
+            body["estimated_minutes"] = plan.estimatedMinutes
+            body["project_id"] = task.businessLink?.projectId
+            struct Receipt: Decodable { let id: Int }
+            let receipt: Receipt = try await ServerTasks.send(path: "/api/tasks/\(task.id)/editor",
+                method: "PATCH", body: JSONSerialization.data(withJSONObject: body))
+            guard receipt.id == task.id else { throw ServerTasks.Failure.invalidResponse }
+        }
+
         struct Task: Decodable {
             struct BusinessLink: Decodable { let projectId: String? }
             let id: Int
@@ -329,5 +356,75 @@ struct SavedTaskEditor: View {
         let description: String
         let signature: String
         let restoreValidationOnly: Bool?
+    }
+}
+
+struct ImportantTaskTitle: View {
+    let title: String
+    let important: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if important {
+                Text("重要")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 3)
+                    .background(.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 3))
+                    .fixedSize()
+            }
+            Text(important && title.hasPrefix("【重要】") ? String(title.dropFirst(4)).trimmingCharacters(in: .whitespaces) : title)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct QuickImportantButton: View {
+    let taskID: Int
+    let didSave: () async -> Void
+    @State private var snapshot: SavedTaskEditor.Snapshot?
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        Group {
+            Button {
+                Task { await toggle() }
+            } label: {
+                let important = snapshot?.plan.priority == "高"
+                Label(important ? "重要を解除" : "重要にする",
+                      systemImage: important ? "flag.fill" : "flag")
+                    .foregroundStyle(important ? Color.red : Color.accentColor)
+            }
+            .disabled(saving || snapshot?.task.id != taskID ||
+                      snapshot?.task.approved != true || snapshot?.restoreValidationOnly == true)
+            if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
+        }
+        .task(id: taskID) { await load() }
+    }
+
+    private func load() async {
+        do {
+            let value: SavedTaskEditor.Snapshot = try await ServerTasks.send(path: "/api/tasks/\(taskID)/editor")
+            guard !Task.isCancelled, value.task.id == taskID else { return }
+            snapshot = value
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    private func toggle() async {
+        guard let snapshot, !saving else { return }
+        saving = true
+        error = nil
+        defer { saving = false }
+        do {
+            try await snapshot.toggleImportant()
+            await load()
+            await didSave()
+        } catch {
+            self.error = error.localizedDescription
+            await load()
+        }
     }
 }

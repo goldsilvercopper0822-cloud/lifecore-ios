@@ -8,6 +8,7 @@ enum TaskPlanning {
         let summary: String
         let deadlineDate: String?
         var category: String? = nil
+        var priority: String? = nil
 
         var id: Int { taskId }
     }
@@ -19,13 +20,14 @@ enum TaskPlanning {
             let start: CalendarConnection.Boundary
             let end: CalendarConnection.Boundary
             let marker: Bool
+            let priority: String?
 
             var item: ScheduleItem? {
                 guard let startDate = start.parsed() else { return nil }
                 let endDate = end.parsed() ?? (marker ? startDate.addingTimeInterval(1) : startDate)
                 guard endDate > startDate else { return nil }
                 return ScheduleItem(id: "lifecore-" + id, title: summary, start: startDate,
-                                    end: endDate, allDay: start.date != nil)
+                                    end: endDate, allDay: start.date != nil, taskImportant: priority == "高")
             }
         }
 
@@ -43,6 +45,8 @@ enum TaskPlanning {
                 let end: CalendarConnection.Boundary
 
                 let editable: Bool?
+                let task_id: Int?
+                let priority: String?
                 let edit_kind: String?
 
                 func item(fixedEdit: ScheduleItem.FixedPlannerEdit?) -> ScheduleItem? {
@@ -50,6 +54,7 @@ enum TaskPlanning {
                           endDate > startDate else { return nil }
                     return ScheduleItem(id: "planner-" + id, title: summary, start: startDate,
                                         end: endDate, allDay: start.date != nil, plannerEventId: id,
+                                        taskImportant: priority == "高", linkedTaskID: task_id,
                                         fixedPlannerEdit: editable == true && edit_kind == "fixed" ? fixedEdit : nil)
                 }
             }
