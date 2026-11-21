@@ -1169,9 +1169,7 @@ private struct CalendarPlacementPreview: View {
             let window = DateInterval(start: lower, end: upper)
             let overlaps = (items ?? []).contains { !$0.allDay && $0.start < end && $0.end > start }
             VStack(alignment: .leading, spacing: 8) {
-                Text(JapanTime.date(start) + " " + JapanTime.clock(start) + " 〜 "
-                     + (JapanTime.calendar.isDate(end, inSameDayAs: start) ? "" : JapanTime.date(end) + " ")
-                     + JapanTime.clock(end))
+                Text(rangeLabel)
                     .font(.subheadline.monospacedDigit())
                 GeometryReader { geometry in
                     ZStack(alignment: .leading) {
@@ -1196,6 +1194,14 @@ private struct CalendarPlacementPreview: View {
                 else if overlaps { Label("既存の予定と重なります", systemImage: "exclamationmark.triangle").font(.caption) }
             }
         }
+    }
+
+    private var rangeLabel: String {
+        let beginning = "\(JapanTime.date(start)) \(JapanTime.clock(start))"
+        let ending = JapanTime.calendar.isDate(end, inSameDayAs: start)
+            ? JapanTime.clock(end)
+            : "\(JapanTime.date(end)) \(JapanTime.clock(end))"
+        return "\(beginning) 〜 \(ending)"
     }
 
     private func block(from: Date, to: Date, in window: DateInterval, width: CGFloat) -> Path {
