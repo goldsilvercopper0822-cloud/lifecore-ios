@@ -1303,7 +1303,7 @@ private struct CalendarWorkActuals: View {
         let summary: String
         let start: CalendarConnection.Boundary
         let end: CalendarConnection.Boundary
-        let seconds: Int
+        let seconds: Double
     }
 
     @Environment(\.dismiss) private var dismiss
@@ -1329,7 +1329,8 @@ private struct CalendarWorkActuals: View {
                                 if let start = record.start.parsed(), let end = record.end.parsed() {
                                     Text("\(JapanTime.clock(start))〜\(JapanTime.clock(end))")
                                 }
-                                Text("\(record.seconds / 60)分\(record.seconds % 60)秒")
+                                let totalSeconds = Int(record.seconds)
+                                Text("\(totalSeconds / 60)分\(totalSeconds % 60)秒")
                             }
                             .font(.subheadline)
                         }

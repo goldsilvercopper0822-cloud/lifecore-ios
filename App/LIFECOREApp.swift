@@ -157,34 +157,7 @@ struct LIFECOREApp: App {
                         }
                 }
             }
-            .sheet(isPresented: $showFocusTimer) {
-                NavigationStack {
-                    VStack(spacing: 28) {
-                        Text(activeSharedTimer?.taskTitle ?? (focusTitle.isEmpty ? "作業中のタスク" : focusTitle))
-                            .font(.title2.weight(.semibold))
-                            .multilineTextAlignment(.center)
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            FocusDial(elapsed: detailFocusElapsed(at: context.date))
-                                .frame(maxWidth: 240, maxHeight: 240)
-                        }
-                        Button("計測を終了", systemImage: "stop.fill") {
-                            Task { await finishFocus() }
-                        }
-                        .disabled(finishingFocus)
-                        if let finishFocusError {
-                            Text(finishFocusError).font(.footnote).foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .padding(24)
-                    .navigationTitle("作業タイマー")
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("閉じる") { showFocusTimer = false }
-                        }
-                    }
-                }
-            }
+            .sheet(isPresented: $showFocusTimer) { focusTimerSheet }
             .sheet(isPresented: $showQuickNotes) { QuickNotesScreen() }
             .sheet(isPresented: $showMenu, onDismiss: {
                 if openQuickNotesAfterMenu {
@@ -288,6 +261,35 @@ struct LIFECOREApp: App {
 
     private var canShowSidebar: Bool {
         UIDevice.current.userInterfaceIdiom == .pad && availableWidth >= 760
+    }
+
+    private var focusTimerSheet: some View {
+        NavigationStack {
+            VStack(spacing: 28) {
+                Text(activeSharedTimer?.taskTitle ?? (focusTitle.isEmpty ? "作業中のタスク" : focusTitle))
+                    .font(.title2.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    FocusDial(elapsed: detailFocusElapsed(at: context.date))
+                        .frame(maxWidth: 240, maxHeight: 240)
+                }
+                Button("計測を終了", systemImage: "stop.fill") {
+                    Task { await finishFocus() }
+                }
+                .disabled(finishingFocus)
+                .buttonStyle(.borderedProminent)
+                if let finishFocusError {
+                    Text(finishFocusError).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .padding(24)
+            .navigationTitle("作業タイマー")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる") { showFocusTimer = false }
+                }
+            }
+        }
     }
 
     private var activeSharedTimer: HomeData.Timer? {
