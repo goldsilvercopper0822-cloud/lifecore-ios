@@ -22,6 +22,8 @@ final class AppModel: ObservableObject {
     private var reminderRevision = 0
     private var scheduling = false
     private var testInProgress = false
+    @Published private(set) var sharedTimer: HomeData.Timer?
+    private(set) var sharedTimerObservedAt = Date.now
     private var watchServerFocus: WatchSnapshot.Focus?
 
     init() {
@@ -80,8 +82,14 @@ final class AppModel: ObservableObject {
     }
 
     func updateWatchFocus(_ timer: HomeData.Timer?) {
-        watchServerFocus = timer.map {
-            WatchSnapshot.Focus(title: $0.taskTitle, remaining: 0,
+        if sharedTimer?.id != timer?.id || sharedTimer?.revision != timer?.revision ||
+            sharedTimer?.workSeconds != timer?.workSeconds || sharedTimer?.status != timer?.status {
+            sharedTimerObservedAt = .now
+            sharedTimer = timer
+        }
+        watchServerFocus = timer.flatMap {
+            guard ["running", "paused", "break"].contains($0.status) else { return nil }
+            return WatchSnapshot.Focus(title: $0.taskTitle, remaining: 0,
                                 runningSince: $0.status == "running" ? .now : nil, elapsed: max(0, $0.workSeconds))
         }
         syncWatch()

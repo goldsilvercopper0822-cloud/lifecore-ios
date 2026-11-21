@@ -3,17 +3,18 @@ import SwiftUI
 struct ServerTaskFocusSection: View {
     let task: ServerTask
     let didStart: () async -> Void
-    @AppStorage("serverFocusTaskID") private var focusID = 0
-    @AppStorage("serverFocusEnd") private var focusEnd = 0.0
+    @ObservedObject private var model = AppModel.shared
     @State private var busy = false
     @State private var error: String?
 
     var body: some View {
         Section {
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                let end = Date(timeIntervalSince1970: focusEnd)
-                if focusID == task.id, focusEnd > 0 {
-                    FocusReadout(title: task.title, elapsed: max(0, Int(context.date.timeIntervalSince(end.addingTimeInterval(-1500)))))
+                if let timer = model.sharedTimer, timer.taskId == task.id,
+                   ["running", "paused", "break"].contains(timer.status) {
+                    let extra = timer.status == "running"
+                        ? max(0, Int(context.date.timeIntervalSince(model.sharedTimerObservedAt))) : 0
+                    FocusReadout(title: task.title, elapsed: timer.workSeconds + extra)
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         FocusReadout(title: task.title, elapsed: 0)
@@ -36,21 +37,9 @@ struct ServerTaskFocusSection: View {
         defer { busy = false }
         error = nil
         do {
-            let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(task.id)")
-            guard current.id == task.id, !current.completed, let revision = current.workRevision else {
-                throw TaskPlanning.PlanningFailure.taskUpdated
-            }
-            if current.workState != .inProgress {
-                try await TaskPlanning.changeState(task.id, update: .init(
-                    expectedRevision: revision, state: ServerWorkState.inProgress.rawValue,
-                    waitingReason: nil, waitingFor: nil, followUpDate: nil, holdReason: nil, reviewDate: nil
-                ))
-            }
-            focusID = task.id
-            UserDefaults.standard.set(current.title, forKey: "serverFocusTitle")
-            let end = Date.now.addingTimeInterval(25 * 60)
-            focusEnd = end.timeIntervalSince1970
-            AppModel.shared.publishDetailFocus()
+            let timer = try await HomeData.startExplicit(taskID: task.id)
+            AppModel.shared.updateWatchFocus(timer)
+            NotificationCenter.default.post(name: .init("LIFECOREFocusTimerChanged"), object: nil)
             await didStart()
         } catch {
             self.error = error.localizedDescription

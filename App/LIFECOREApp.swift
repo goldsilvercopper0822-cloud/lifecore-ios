@@ -41,6 +41,9 @@ struct LIFECOREApp: App {
     @State private var showMenu = false
     @State private var showQuickNotes = false
     @State private var showFocusTimer = false
+    @State private var finishingFocus = false
+    @State private var finishFocusError: String?
+    @State private var finishRequestID = UUID()
     @State private var openQuickNotesAfterMenu = false
     @State private var showNotificationSettings = false
     @State private var openNotificationSettingsAfterMenu = false
@@ -104,7 +107,7 @@ struct LIFECOREApp: App {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if focusTaskID > 0, focusReference > 0 {
+                if activeSharedTimer != nil || (focusTaskID > 0 && focusReference > 0) {
                     Button { showFocusTimer = true } label: {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
                             FocusDial(elapsed: detailFocusElapsed(at: context.date))
@@ -157,7 +160,7 @@ struct LIFECOREApp: App {
             .sheet(isPresented: $showFocusTimer) {
                 NavigationStack {
                     VStack(spacing: 28) {
-                        Text(focusTitle.isEmpty ? "作業中のタスク" : focusTitle)
+                        Text(activeSharedTimer?.taskTitle ?? (focusTitle.isEmpty ? "作業中のタスク" : focusTitle))
                             .font(.title2.weight(.semibold))
                             .multilineTextAlignment(.center)
                         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -165,10 +168,11 @@ struct LIFECOREApp: App {
                                 .frame(maxWidth: 240, maxHeight: 240)
                         }
                         Button("計測を終了", systemImage: "stop.fill") {
-                            focusTaskID = 0
-                            focusReference = 0
-                            model.publishDetailFocus()
-                            showFocusTimer = false
+                            Task { await finishFocus() }
+                        }
+                        .disabled(finishingFocus)
+                        if let finishFocusError {
+                            Text(finishFocusError).font(.footnote).foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderedProminent)
                     }
@@ -286,7 +290,38 @@ struct LIFECOREApp: App {
         UIDevice.current.userInterfaceIdiom == .pad && availableWidth >= 760
     }
 
+    private var activeSharedTimer: HomeData.Timer? {
+        model.sharedTimer.flatMap { ["running", "paused", "break"].contains($0.status) ? $0 : nil }
+    }
+
+    private func finishFocus() async {
+        guard !finishingFocus else { return }
+        finishingFocus = true
+        finishFocusError = nil
+        defer { finishingFocus = false }
+        if let timer = activeSharedTimer {
+            do {
+                let saved = try await HomeData.change(timer, action: .finish, requestID: finishRequestID)
+                model.updateWatchFocus(saved)
+                NotificationCenter.default.post(name: .init("LIFECOREFocusTimerChanged"), object: nil)
+            } catch {
+                finishFocusError = error.localizedDescription
+                return
+            }
+        } else {
+            focusTaskID = 0
+            focusReference = 0
+            model.publishDetailFocus()
+        }
+        finishRequestID = UUID()
+        showFocusTimer = false
+    }
+
     private func detailFocusElapsed(at date: Date) -> Int {
+        if let timer = activeSharedTimer {
+            let extra = timer.status == "running" ? max(0, Int(date.timeIntervalSince(model.sharedTimerObservedAt))) : 0
+            return max(0, timer.workSeconds) + extra
+        }
         let start = Date(timeIntervalSince1970: focusReference - 1500)
         return max(0, Int(date.timeIntervalSince(start)))
     }

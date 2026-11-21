@@ -20,6 +20,11 @@ struct TaskFocusWidget: Widget {
                     }
                     .buttonStyle(.bordered)
                     .accessibilityLabel(paused ? "再開" : "一時停止")
+                    Button(intent: FinishFocusTimer(sessionID: sessionID, revision: revision)) {
+                        Image(systemName: "stop.fill")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("計測を終了")
                 }
             }
             .padding()
