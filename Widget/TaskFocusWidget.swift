@@ -6,18 +6,19 @@ import WidgetKit
 struct TaskFocusWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FocusActivity.self) { context in
-            HStack {
+            let paused = context.state.pausedElapsed != nil || context.state.pausedRemaining != nil
+            HStack(spacing: 14) {
                 VStack(alignment: .leading) {
-                    Text("作業中").font(.caption)
+                    Label(paused ? "一時停止中" : "作業中", systemImage: "timer").font(.caption).foregroundStyle(.secondary)
                     Text(context.attributes.title).font(.headline).lineLimit(1).privacySensitive()
                 }
                 Spacer()
-                clock(context.state)
+                clock(context.state).font(.title2.weight(.semibold))
                 if let sessionID = context.attributes.sessionID, let revision = context.state.revision {
-                    let paused = context.state.pausedElapsed != nil || context.state.pausedRemaining != nil
                     Button(intent: ChangeFocusTimer(sessionID: sessionID, resume: paused, revision: revision)) {
                         Image(systemName: paused ? "play.fill" : "pause.fill")
                     }
+                    .buttonStyle(.bordered)
                     .accessibilityLabel(paused ? "再開" : "一時停止")
                 }
             }

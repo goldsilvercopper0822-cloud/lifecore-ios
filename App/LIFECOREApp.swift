@@ -40,6 +40,7 @@ struct LIFECOREApp: App {
     @State private var showSidebar = true
     @State private var showMenu = false
     @State private var showQuickNotes = false
+    @State private var showFocusTimer = false
     @State private var openQuickNotesAfterMenu = false
     @State private var showNotificationSettings = false
     @State private var openNotificationSettingsAfterMenu = false
@@ -104,33 +105,14 @@ struct LIFECOREApp: App {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if focusTaskID > 0, focusReference > 0 {
-                    HStack(spacing: 12) {
-                        Button { openServerTask(focusTaskID) } label: {
-                            HStack {
-                                TimelineView(.periodic(from: .now, by: 1)) { context in
-                                    let start = Date(timeIntervalSince1970: focusReference - 1500)
-                                    let seconds = max(0, Int(context.date.timeIntervalSince(start)))
-                                    Text(String(format: "%02d:%02d", seconds / 60, seconds % 60))
-                                        .font(.caption.monospacedDigit().weight(.semibold))
-                                        .frame(width: 62, height: 44)
-                                        .background(.blue.opacity(0.14), in: Capsule())
-                                }
-                                Text(focusTitle.isEmpty ? "作業中のタスク" : focusTitle).lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
+                    Button { showFocusTimer = true } label: {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            FocusDial(elapsed: detailFocusElapsed(at: context.date))
+                                .frame(width: 62, height: 62)
                         }
-                        .buttonStyle(.plain)
-                        Button {
-                            focusTaskID = 0
-                            focusReference = 0
-                            model.publishDetailFocus()
-                        } label: {
-                            Image(systemName: "stop.circle").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("端末の計測を終了")
                     }
-                    .padding(.horizontal, 12)
-                    .background(.bar)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("作業タイマーを開く")
                 }
                 HStack {
                     dockButton("LIFECORE", icon: "house.fill", selected: service == .main && tab == .home && mainWeb == nil) {
@@ -170,6 +152,33 @@ struct LIFECOREApp: App {
                                 Button("閉じる") { showSchedule = false }
                             }
                         }
+                }
+            }
+            .sheet(isPresented: $showFocusTimer) {
+                NavigationStack {
+                    VStack(spacing: 28) {
+                        Text(focusTitle.isEmpty ? "作業中のタスク" : focusTitle)
+                            .font(.title2.weight(.semibold))
+                            .multilineTextAlignment(.center)
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            FocusDial(elapsed: detailFocusElapsed(at: context.date))
+                                .frame(maxWidth: 240, maxHeight: 240)
+                        }
+                        Button("計測を終了", systemImage: "stop.fill") {
+                            focusTaskID = 0
+                            focusReference = 0
+                            model.publishDetailFocus()
+                            showFocusTimer = false
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding(24)
+                    .navigationTitle("作業タイマー")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("閉じる") { showFocusTimer = false }
+                        }
+                    }
                 }
             }
             .sheet(isPresented: $showQuickNotes) { QuickNotesScreen() }
@@ -275,6 +284,11 @@ struct LIFECOREApp: App {
 
     private var canShowSidebar: Bool {
         UIDevice.current.userInterfaceIdiom == .pad && availableWidth >= 760
+    }
+
+    private func detailFocusElapsed(at date: Date) -> Int {
+        let start = Date(timeIntervalSince1970: focusReference - 1500)
+        return max(0, Int(date.timeIntervalSince(start)))
     }
 
     private var appMenu: some View {

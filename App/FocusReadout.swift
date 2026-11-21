@@ -43,3 +43,35 @@ struct HomeFocusBoard: View {
         .accessibilityHint("タスク詳細を開きます")
     }
 }
+
+struct FocusDial: View {
+    let elapsed: Int
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = min(geometry.size.width, geometry.size.height)
+            let hours = elapsed / 3600
+            let label = hours > 0
+                ? String(format: "%d:%02d:%02d", hours, elapsed / 60 % 60, elapsed % 60)
+                : String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
+            ZStack {
+                Circle().fill(Color.accentColor.opacity(0.08))
+                Circle().strokeBorder(Color.accentColor.opacity(0.25), lineWidth: max(2, size * 0.025))
+                Image(systemName: "timer")
+                    .font(.system(size: size * 0.13))
+                    .offset(y: -size * 0.23)
+                    .foregroundStyle(Color.accentColor)
+                Text(label)
+                    .font(.system(size: size * 0.20, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .padding(.horizontal, size * 0.1)
+            }
+            .frame(width: size, height: size)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("経過時間")
+        .accessibilityValue("\(elapsed / 60)分\(elapsed % 60)秒")
+    }
+}
