@@ -1,3 +1,4 @@
+import AlarmKit
 import SwiftUI
 import UserNotifications
 import Security
@@ -7,6 +8,7 @@ final class NativePush: ObservableObject {
     static let shared = NativePush()
     @Published private(set) var serverStatus = "サーバーの通知設定を確認中です。"
     @Published var status = "通知の登録状態を確認してください。"
+    @Published private(set) var attentionStatus = "強化通知の端末登録を確認してください。"
     @Published private(set) var registered = false
     @Published private(set) var busy = false
     private var token: String?
@@ -38,6 +40,7 @@ final class NativePush: ObservableObject {
             serverStatus = error.localizedDescription
         }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
+        await syncAttention(settings)
         guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else {
             status = "端末の設定でLIFECOREの通知を許可してください。"
             return
@@ -107,6 +110,8 @@ final class NativePush: ObservableObject {
             registered = true
             lastRenewal = .now
             status = "この端末を通知先に登録しました。"
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            await syncAttention(settings)
         } catch {
             status = error.localizedDescription
         }
@@ -123,6 +128,9 @@ final class NativePush: ObservableObject {
             try credential.remove()
             self.receipt = nil
             registered = false
+            attentionRegistrationRevision = nil
+            attentionPermissionKey = nil
+            attentionStatus = "強化通知の端末登録を確認してください。"
             status = "この端末への通知配信を解除しました。"
         } catch { status = error.localizedDescription }
     }
@@ -145,11 +153,110 @@ final class NativePush: ObservableObject {
         } catch { status = "端末テスト通知を登録できませんでした。" }
     }
 
+    private struct AttentionStatus: Decodable {
+        struct Context: Decodable {
+            struct Series: Decodable {
+                let seriesId: String
+                let fingerprint: String
+                let cancelStart: Bool
+            }
+
+            let taskId: Int
+            let expectedSignature: String
+            let plannerRevision: Int
+            let series: [Series]
+        }
+
+        let deviceRevision: Int
+        let deviceReady: Bool
+        let deliveryEnabled: Bool
+        let context: Context?
+    }
+
+    private var attentionRegistrationRevision: Int?
+    private var attentionPermissionKey: String?
+    private var processingAttention = false
+
+    private func syncAttention(_ settings: UNNotificationSettings) async {
+        guard let receipt else { return }
+        let authorized = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
+        let alarmPermission: String
+        if #available(iOS 26.0, *) {
+            switch AlarmManager.shared.authorizationState {
+            case .authorized: alarmPermission = "authorized"
+            case .denied: alarmPermission = "denied"
+            case .notDetermined: alarmPermission = "not_determined"
+            @unknown default: alarmPermission = "unsupported"
+            }
+        } else {
+            alarmPermission = "unsupported"
+        }
+        do {
+            let current: AttentionStatus = try await request("/task-attention/status", method: "GET",
+                                                             bearer: receipt.registrationToken)
+            let permissionKey = "\(receipt.deviceId):\(current.deviceRevision):\(authorized):\(alarmPermission)"
+            let updated: AttentionStatus
+            if attentionPermissionKey == permissionKey && current.deviceReady == authorized {
+                updated = current
+            } else {
+                updated = try await request("/task-attention/capabilities", method: "POST", body: [
+                    "device_revision": current.deviceRevision,
+                    "features": ["task_attention_v1", "task_attention_actions_v1", "no_speculative_alarm_v1"],
+                    "notification_authorized": authorized,
+                    "alarm_permission": alarmPermission
+                ], bearer: receipt.registrationToken)
+            }
+            guard self.receipt?.registrationToken == receipt.registrationToken else { return }
+            attentionRegistrationRevision = updated.deviceRevision
+            attentionPermissionKey = permissionKey
+            attentionStatus = updated.deliveryEnabled ? "強化通知の配信は有効です。アラーム未設定。" :
+                "強化通知は配信準備中です。アラーム未設定。"
+        } catch {
+            attentionRegistrationRevision = nil
+            attentionPermissionKey = nil
+            attentionStatus = "強化通知の端末接続を確認できませんでした。"
+        }
+    }
+
+    func respondToAttention(taskID: Int, seriesID: String, fingerprint: String, action: String) async {
+        guard !processingAttention, let receipt, ["start", "snooze15"].contains(action) else { return }
+        processingAttention = true
+        defer { processingAttention = false }
+        if attentionRegistrationRevision == nil {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            await syncAttention(settings)
+        }
+        do {
+            let current: AttentionStatus = try await request("/task-attention/status", method: "GET",
+                bearer: receipt.registrationToken, query: [.init(name: "task_id", value: String(taskID))])
+            guard current.deviceRevision == attentionRegistrationRevision,
+                  self.receipt?.registrationToken == receipt.registrationToken,
+                  let context = current.context, context.taskId == taskID,
+                  context.series.contains(where: {
+                      $0.seriesId == seriesID && $0.fingerprint == fingerprint && !$0.cancelStart
+                  }) else { throw ServerTasks.Failure.invalidResponse }
+            struct Response: Decodable { struct Receipt: Decodable { let taskId: Int? }; let receipt: Receipt }
+            let _: Response = try await request("/task-attention/actions", method: "POST", body: [
+                "request_id": UUID().uuidString, "task_id": taskID, "series_id": seriesID,
+                "fingerprint": fingerprint, "expected_signature": context.expectedSignature,
+                "expected_planner_revision": context.plannerRevision, "action": action
+            ], bearer: receipt.registrationToken)
+            if action == "start" {
+                let state = try await HomeData.snapshot()
+                AppModel.shared.updateWatchFocus(state.timer)
+                NotificationCenter.default.post(name: .init("LIFECOREFocusTimerChanged"), object: nil)
+            }
+        } catch {
+            AppModel.shared.alert = "強化通知からの操作結果を確認できませんでした。最新のタスクと予定を確認してください。"
+        }
+    }
+
     private func request<T: Decodable>(_ path: String, method: String,
-                                       body: [String: String]? = nil, bearer: String? = nil) async throws -> T {
+                                       body: [String: Any]? = nil, bearer: String? = nil,
+                                       query: [URLQueryItem] = []) async throws -> T {
         var address = URLComponents(url: LIFECOREWebAddress.home, resolvingAgainstBaseURL: false)!
         address.path = "/api/ios-notifications" + path
-        address.query = nil
+        address.queryItems = query.isEmpty ? nil : query
         address.fragment = nil
         var request = URLRequest(url: address.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         request.httpMethod = method
@@ -244,6 +351,7 @@ struct NativePushSettings: View {
                 Section("iPhone・iPadの通知") {
                     Text(push.status)
                     Text(push.serverStatus).font(.footnote).foregroundStyle(.secondary)
+                    Text(push.attentionStatus).font(.footnote).foregroundStyle(.secondary)
                     Button("通知を許可・再確認") { Task { await push.authorize() } }
                     Link("端末の通知設定を開く", destination: URL(string: UIApplication.openSettingsURLString)!)
                 }

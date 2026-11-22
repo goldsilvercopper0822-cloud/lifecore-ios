@@ -77,6 +77,9 @@ struct SavedTaskEditor: View {
                 if !original.project.isEmpty { LabeledContent("案件", value: original.project) }
             }
         }
+        if snapshot?.task.approved == true && snapshot?.restoreValidationOnly != true && !task.completed {
+            TaskAttentionSettings(taskID: task.id).id(task.id)
+        }
         if #available(iOS 26.0, *) {
             let currentPlanning = planning?.id == task.id ? planning : nil
             TaskAlarmSection(taskKey: "server-\(task.id)", title: snapshot == nil ? task.title : original.title,

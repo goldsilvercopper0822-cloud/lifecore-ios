@@ -5,6 +5,10 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
     @MainActor static let sharedRoute = RouteInbox()
     nonisolated static let importantCategory = "lifecore.important-task"
     nonisolated static let confirmedCategory = "lifecore.important-task.review"
+    private nonisolated static let attentionCategory = "LIFECORE_TASK_ATTENTION_V1"
+    private nonisolated static let attentionStart = "lifecore.attention.start"
+    private nonisolated static let attentionSnooze = "lifecore.attention.snooze15"
+    private nonisolated static let attentionOpen = "lifecore.attention.open"
     private static let reviewCompletionAction = "lifecore.task.review-completion"
 
     func application(_ application: UIApplication,
@@ -17,7 +21,14 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
         let complete = UNNotificationAction(identifier: TaskCommand.complete.rawValue, title: "完了にする")
         let review = UNNotificationAction(identifier: Self.reviewCompletionAction, title: "完了を確認",
                                           options: [.foreground])
+        let attentionActions = [
+            UNNotificationAction(identifier: Self.attentionStart, title: "着手する", options: [.foreground]),
+            UNNotificationAction(identifier: Self.attentionSnooze, title: "15分後に延期", options: [.foreground]),
+            UNNotificationAction(identifier: Self.attentionOpen, title: "タスクを開く", options: [.foreground])
+        ]
         center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.attentionCategory, actions: attentionActions,
+                                   intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.importantCategory, actions: [start, snooze, complete],
                                    intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.confirmedCategory, actions: [start, snooze, review],
@@ -49,6 +60,20 @@ final class NotificationRouter: NSObject, UIApplicationDelegate, UNUserNotificat
         didReceive response: UNNotificationResponse
     ) async {
         let payload = response.notification.request.content.userInfo
+        if response.notification.request.content.categoryIdentifier == Self.attentionCategory {
+            guard response.actionIdentifier != UNNotificationDismissActionIdentifier,
+                  let tap = payload["tap"] as? [String: Any], tap["screen"] as? String == "now_action",
+                  let taskID = tap["task_id"] as? Int, taskID > 0 else { return }
+            let action = response.actionIdentifier
+            if let stage = tap["stage"] as? String, ["start1", "start2", "start3", "start4"].contains(stage),
+               let series = tap["series_id"] as? String, let fingerprint = tap["fingerprint"] as? String,
+               [Self.attentionStart, Self.attentionSnooze].contains(action) {
+                await NativePush.shared.respondToAttention(taskID: taskID, seriesID: series,
+                    fingerprint: fingerprint, action: action == Self.attentionStart ? "start" : "snooze15")
+            }
+            await MainActor.run { Self.sharedRoute.alarmTaskKey = "server-\(taskID)" }
+            return
+        }
         if let taskID = ServerImportantNotifications.target(in: payload) {
             await MainActor.run { Self.sharedRoute.alarmTaskKey = "server-\(taskID)" }
             return
