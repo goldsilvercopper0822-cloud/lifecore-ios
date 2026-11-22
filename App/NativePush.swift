@@ -235,14 +235,20 @@ final class NativePush: ObservableObject {
                   context.series.contains(where: {
                       $0.seriesId == seriesID && $0.fingerprint == fingerprint && !$0.cancelStart
                   }) else { throw ServerTasks.Failure.invalidResponse }
-            struct Response: Decodable { struct Receipt: Decodable { let taskId: Int? }; let receipt: Receipt }
-            let _: Response = try await request("/task-attention/actions", method: "POST", body: [
+            struct Response: Decodable {
+                struct Receipt: Decodable { let action: String }
+                let action: String?
+                let receipt: Receipt?
+            }
+            let result: Response = try await request("/task-attention/actions", method: "POST", body: [
                 "request_id": UUID().uuidString, "task_id": taskID, "series_id": seriesID,
                 "fingerprint": fingerprint, "expected_signature": context.expectedSignature,
                 "expected_planner_revision": context.plannerRevision, "action": action
             ], bearer: receipt.registrationToken)
-            if action == "start" {
-                let state = try await HomeData.snapshot()
+            guard (result.action ?? result.receipt?.action) == action else {
+                throw ServerTasks.Failure.invalidResponse
+            }
+            if action == "start", let state = try? await HomeData.snapshot() {
                 AppModel.shared.updateWatchFocus(state.timer)
                 NotificationCenter.default.post(name: .init("LIFECOREFocusTimerChanged"), object: nil)
             }
