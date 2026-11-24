@@ -40,6 +40,8 @@ struct LIFECOREApp: App {
     @State private var showSidebar = true
     @State private var showMenu = false
     @State private var showQuickNotes = false
+    @State private var showGoalReports = false
+    @State private var showGoalsAfterMenu = false
     @State private var showFocusTimer = false
     @State private var finishingFocus = false
     @State private var finishFocusError: String?
@@ -159,7 +161,12 @@ struct LIFECOREApp: App {
             }
             .sheet(isPresented: $showFocusTimer) { focusTimerSheet }
             .sheet(isPresented: $showQuickNotes) { QuickNotesScreen() }
+            .sheet(isPresented: $showGoalReports) { GoalReportsScreen() }
             .sheet(isPresented: $showMenu, onDismiss: {
+                if showGoalsAfterMenu {
+                    showGoalsAfterMenu = false
+                    showGoalReports = true
+                }
                 if openQuickNotesAfterMenu {
                     openQuickNotesAfterMenu = false
                     showQuickNotes = true
@@ -328,9 +335,19 @@ struct LIFECOREApp: App {
         return max(0, Int(date.timeIntervalSince(start)))
     }
 
+    private func openGoalReports() {
+        if showMenu {
+            showGoalsAfterMenu = true
+            showMenu = false
+        } else {
+            showGoalReports = true
+        }
+    }
+
     private var appMenu: some View {
         MainAppMenu(items: [
             .init(title: "タスクを追加", icon: "plus.circle", selected: false, action: openTaskCreation),
+            .init(title: "目標リスト", icon: "target", selected: false, action: openGoalReports),
             .init(title: "即時メモ", icon: "note.text", selected: false) {
                 if showMenu {
                     openQuickNotesAfterMenu = true
