@@ -278,7 +278,7 @@ struct LIFECOREApp: App {
                             case .gantt: NavigationStack { NativeGanttScreen() }
                             case .projects: NavigationStack {
                                 NativeProjectsScreen {
-                                    utilityPage = nil
+                                    self.utilityPage = nil
                                     service = .business
                                 }
                             }
