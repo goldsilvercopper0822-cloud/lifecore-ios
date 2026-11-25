@@ -7,6 +7,9 @@ struct NativeTaskBoard: View {
 
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: ServerTask?
+    @State private var detailTask: ServerTask?
+    @State private var detailStateTask: ServerTask?
+    @State private var taxonomy: ServerTasks.Taxonomy?
     @State private var proposedState: ServerWorkState?
     @State private var dropTarget: ServerWorkState?
     @State private var moving = false
@@ -97,22 +100,42 @@ struct NativeTaskBoard: View {
                     .accessibilityIdentifier("native-board-web")
             }
         }
-        .navigationDestination(for: ServerTask.self) { task in
-            List {
-                Section {
-                    ImportantTaskTitle(title: task.title, important: task.important).font(.headline)
-                    LabeledContent("状態", value: task.stateLabel)
-                    if let owner = task.owner, !owner.isEmpty { LabeledContent("担当", value: owner) }
-                    if let deadline = task.deadlineLabel, !deadline.isEmpty { LabeledContent("期限", value: deadline) }
+        .task(id: active) {
+            guard active else { return }
+            async let refreshed: Void = server.refresh(.open)
+            taxonomy = try? await ServerTasks.taxonomy()
+            await refreshed
+        }
+        .sheet(item: $detailTask) { snapshot in
+            let task = server.page(for: .open).tasks.first { $0.id == snapshot.id } ?? snapshot
+            NavigationStack {
+                List {
+                    if let owner = task.owner, !owner.isEmpty {
+                        LabeledContent("担当", value: owner)
+                    }
+                    if task.workRevision != nil {
+                        Button { detailStateTask = task } label: {
+                            LabeledContent("状態", value: task.stateLabel)
+                        }
+                    }
+                    SavedTaskEditor(task: task, taxonomy: taxonomy) {
+                        await server.refresh(.open)
+                    }
                 }
-                if let description = task.description, !description.isEmpty {
-                    Section("内容") { Text(description).textSelection(.enabled) }
+                .sheet(item: $detailStateTask) { stateTask in
+                    TaskStateEditor(task: stateTask) { _ in
+                        await server.refresh(.open)
+                    }
+                }
+                .navigationTitle("タスク詳細")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる") { detailTask = nil }
+                    }
                 }
             }
-            .navigationTitle("タスク詳細")
-            .navigationBarTitleDisplayMode(.inline)
         }
-        .task(id: active) { if active { await server.refresh(.open) } }
         .refreshable { await server.refresh(.open) }
         .sheet(isPresented: $showSettings) {
             BoardSettingsSheet(initial: settings) { updated in
@@ -151,32 +174,18 @@ struct NativeTaskBoard: View {
     }
 
     private func taskCard(_ task: ServerTask) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            NavigationLink(value: task) {
-                VStack(alignment: .leading, spacing: 4) {
-                    ImportantTaskTitle(title: task.title, important: task.important).font(.subheadline.weight(.semibold))
-                    if let deadline = task.deadlineLabel, !deadline.isEmpty {
-                        Text(deadline).font(.caption)
-                            .foregroundStyle(task.isOverdue == true ? Color.red : Color.secondary)
-                    }
+        Button { detailTask = task } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                ImportantTaskTitle(title: task.title, important: task.important).font(.subheadline.weight(.semibold))
+                if let deadline = task.deadlineLabel, !deadline.isEmpty {
+                    Text(deadline).font(.caption)
+                        .foregroundStyle(task.isOverdue == true ? Color.red : Color.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            if task.workRevision != nil {
-                Button {
-                    proposedState = nil
-                    editing = task
-                } label: {
-                    Label(task.stateLabel, systemImage: "chevron.down")
-                        .font(.caption)
-                        .foregroundStyle(Color.accentColor)
-                }
-                .buttonStyle(.plain)
-                .disabled(moving)
-                .accessibilityHint("状態を選択")
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .padding(10)
         .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
         .modifier(BoardCardDrag(task: task))

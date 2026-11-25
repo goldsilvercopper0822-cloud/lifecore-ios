@@ -7,6 +7,7 @@ enum TaskPlanning {
         let taskId: Int
         let summary: String
         let deadlineDate: String?
+        var deadlineAt: String? = nil
         var category: String? = nil
         var priority: String? = nil
 
@@ -20,20 +21,61 @@ enum TaskPlanning {
             let start: CalendarConnection.Boundary
             let end: CalendarConnection.Boundary
             let marker: Bool
+            let taskId: Int?
+            let category: String?
+            let deadlineDate: String?
+            let deadlineAt: String?
             let priority: String?
 
             var item: ScheduleItem? {
                 guard let startDate = start.parsed() else { return nil }
-                let endDate = end.parsed() ?? (marker ? startDate.addingTimeInterval(1) : startDate)
+                let endDate: Date
+                if marker {
+                    endDate = start.date != nil
+                        ? JapanTime.calendar.date(byAdding: .day, value: 1, to: startDate) ?? startDate.addingTimeInterval(86400)
+                        : startDate.addingTimeInterval(1)
+                } else {
+                    endDate = end.parsed() ?? startDate
+                }
                 guard endDate > startDate else { return nil }
                 return ScheduleItem(id: "lifecore-" + id, title: summary, start: startDate,
-                                    end: endDate, allDay: start.date != nil, taskImportant: priority == "高")
+                                    end: endDate, allDay: start.date != nil, taskImportant: priority == "高",
+                                    linkedTaskID: taskId, taskCategory: category, isDeadline: marker)
             }
         }
 
         let items: [Event]
         let unscheduled: [UnscheduledTask]
         let unscheduledCount: Int
+
+        func calendarItems(in interval: DateInterval) -> [ScheduleItem] {
+            let visible = items.compactMap(\.item)
+            var marked = Set(visible.filter { $0.isDeadline == true }.compactMap(\.linkedTaskID))
+            var deadlines: [ScheduleItem] = []
+
+            func addDeadline(id: Int?, title: String, date: String?, time: String?, category: String?, priority: String?) {
+                guard let id, !marked.contains(id) else { return }
+                let timed = CalendarConnection.Boundary(date: nil, dateTime: time).parsed()
+                guard let start = timed ?? date.flatMap(JapanTime.day), interval.contains(start), start < interval.end else { return }
+                marked.insert(id)
+                let end = timed == nil
+                    ? JapanTime.calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86400)
+                    : start.addingTimeInterval(1)
+                deadlines.append(.init(id: "deadline-\(id)", title: title, start: start, end: end,
+                                       allDay: timed == nil, taskImportant: priority == "高", linkedTaskID: id,
+                                       taskCategory: category, isDeadline: true))
+            }
+
+            for item in items where !item.marker {
+                addDeadline(id: item.taskId, title: item.summary, date: item.deadlineDate, time: item.deadlineAt,
+                            category: item.category, priority: item.priority)
+            }
+            for task in unscheduled {
+                addDeadline(id: task.id, title: task.summary, date: task.deadlineDate, time: task.deadlineAt,
+                            category: task.category, priority: task.priority)
+            }
+            return visible + deadlines
+        }
     }
 
     static func plannerEvents(in interval: DateInterval) async throws -> [ScheduleItem] {

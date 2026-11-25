@@ -63,7 +63,7 @@ struct DayTimeline: View {
     let updateDropSurface: (CalendarDropSurface) -> Void
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
-    let zoom: CGFloat
+    @Binding var zoom: CGFloat
     let addAt: (Date) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var baseHourHeight: CGFloat = 60
@@ -81,7 +81,7 @@ struct DayTimeline: View {
                     HStack {
                         Text("終日").font(.caption).foregroundStyle(.secondary)
                         ForEach(allDay) { item in
-                            Button(item.title) { openEvent(item) }
+                            Button(item.calendarTitle) { openEvent(item) }
                                 .font(.caption)
                                 .buttonStyle(.bordered)
                                 .tint(eventColor(item))
@@ -169,6 +169,7 @@ struct DayTimeline: View {
             } place: { value, date in dropTask(value, date) })
             .padding(.top, 6)
             .padding(.trailing, 8)
+            .background(CalendarPinchAnchor(zoom: $zoom))
         }
     }
 
@@ -197,7 +198,7 @@ struct CalendarEventCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ImportantTaskTitle(title: item.title, important: item.taskImportant == true).font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
+            ImportantTaskTitle(title: item.calendarTitle, important: item.taskImportant == true).font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
             if showsTime {
                 Text(item.timeLabel).font(.caption2).foregroundStyle(.secondary)
             }
@@ -247,6 +248,7 @@ struct CalendarWorkDrag: ViewModifier {
     }
 
     static func taskID(_ item: ScheduleItem) -> Int? {
+        guard item.isDeadline != true else { return nil }
         let prefix = "lifecore-task-"
         guard !item.allDay, item.end.timeIntervalSince(item.start) > 1,
               item.id.hasPrefix(prefix) else { return nil }

@@ -12,7 +12,7 @@ struct WeekTimeline: View {
     let updateDropSurface: (CalendarDropSurface) -> Void
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
-    let zoom: CGFloat
+    @Binding var zoom: CGFloat
     let addAt: (Date) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var baseHourHeight: CGFloat = 54
@@ -35,6 +35,7 @@ struct WeekTimeline: View {
                 ScrollViewReader { scroll in
                     ScrollView {
                         grid(columns, gutter: gutter, width: width)
+                            .background(CalendarPinchAnchor(zoom: $zoom))
                     }
                     .onChange(of: firstHour, initial: true) { _, hour in
                         scroll.scrollTo(hour, anchor: .top)
@@ -94,7 +95,7 @@ struct WeekTimeline: View {
                             VStack(spacing: 2) {
                                 ForEach(column.allDay) { item in
                                     Button { openEvent(item) } label: {
-                                        ImportantTaskTitle(title: item.title, important: item.taskImportant == true)
+                                        ImportantTaskTitle(title: item.calendarTitle, important: item.taskImportant == true)
                                             .font(.caption2)
                                             .lineLimit(1)
                                             .padding(.vertical, 5)

@@ -13,6 +13,8 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     var plannerEventId: String? = nil
     var taskImportant: Bool? = nil
     var linkedTaskID: Int? = nil
+    var taskCategory: String? = nil
+    var isDeadline: Bool? = nil
     var fixedPlannerEdit: FixedPlannerEdit? = nil
 
     struct FixedPlannerEdit: Codable, Equatable {
@@ -30,6 +32,8 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
                 return $0.id < $1.id
             }
     }
+
+    var calendarTitle: String { isDeadline == true ? "期限｜" + title : title }
 
     var timeLabel: String { allDay ? "終日" : JapanTime.clock(start) }
 }

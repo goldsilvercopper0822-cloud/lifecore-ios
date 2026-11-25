@@ -48,9 +48,6 @@ struct DayCalendar: View {
     @State private var showNewEvent = false
     @State private var proposedEventStart: Date?
     @State private var timelineZoom: CGFloat = 1
-    @GestureState private var pinch: CGFloat = 1
-
-    private var visibleZoom: CGFloat { min(3, max(0.7, timelineZoom * pinch)) }
     @State private var showWorkActuals = false
     @Environment(\.horizontalSizeClass) private var widthClass
 
@@ -68,7 +65,7 @@ struct DayCalendar: View {
     }
 
     private var calendarEvents: [ScheduleItem] {
-        googleEvents + plannerEvents + (localFeed?.items.compactMap(\.item) ?? [])
+        googleEvents + plannerEvents + (localFeed?.calendarItems(in: period) ?? [])
     }
 
     private var events: [ScheduleItem] {
@@ -170,10 +167,9 @@ struct DayCalendar: View {
                 case .day:
                     DayTimeline(day: day, items: events, openEvent: inspect,
                                 dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
-                                previewDrag: previewDrag, finishDrag: finishDrag, zoom: visibleZoom, addAt: { openNewEvent(at: $0) })
+                                previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) })
                         .id(day)
-                        .scrollDisabled(dragPosition != nil || pinch != 1)
-                        .simultaneousGesture(timelinePinch)
+                        .scrollDisabled(dragPosition != nil)
                         .simultaneousGesture(periodSwipe)
                         .frame(maxHeight: .infinity)
                 case .week:
@@ -181,10 +177,9 @@ struct DayCalendar: View {
                                  items: calendarEvents,
                                  openDay: { day = $0; display = .day },
                                  openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
-                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: visibleZoom, addAt: { openNewEvent(at: $0) })
+                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) })
                         .id(period.start)
-                        .scrollDisabled(dragPosition != nil || pinch != 1)
-                        .simultaneousGesture(timelinePinch)
+                        .scrollDisabled(dragPosition != nil)
                         .simultaneousGesture(periodSwipe)
                         .frame(maxHeight: .infinity)
                 case .month:
@@ -346,7 +341,9 @@ struct DayCalendar: View {
             } else {
                 ImportantTaskTitle(title: event.title, important: event.taskImportant == true).font(.headline)
             }
-            if let id = CalendarWorkDrag.taskID(event) {
+            if event.isDeadline == true {
+                LabeledContent("期限", value: event.allDay ? JapanTime.date(event.start) : dateAndTime(event.start))
+            } else if let id = CalendarWorkDrag.taskID(event) {
                 let task = TaskPlanning.UnscheduledTask(taskId: id, summary: event.title, deadlineDate: nil)
                 NavigationLink {
                     SchedulePlacement(task: task, day: event.start, proposedStart: event.start, original: event) { date in
@@ -384,7 +381,7 @@ struct DayCalendar: View {
                         saveColor(entry, for: event)
                     } label: {
                         HStack {
-                            Circle().fill(entry.color).frame(width: 14, height: 14)
+                            Circle().fill(entry == .standard ? defaultEventColor(event) : entry.color).frame(width: 14, height: 14)
                             Text(entry.rawValue)
                             Spacer()
                             if selectedColor(for: event) == entry { Image(systemName: "checkmark") }
@@ -649,7 +646,14 @@ struct DayCalendar: View {
     }
 
     private func eventColor(_ item: ScheduleItem) -> Color {
-        selectedColor(for: item).color
+        let color = selectedColor(for: item)
+        return color == .standard ? defaultEventColor(item) : color.color
+    }
+
+    private func defaultEventColor(_ item: ScheduleItem) -> Color {
+        if item.taskCategory?.contains("動画チェック") == true || item.title.contains("動画チェック")
+            || item.title.contains("社内確認・受領確認") { return .orange }
+        return item.isDeadline == true ? .red : .accentColor
     }
 
     private func selectedColor(for item: ScheduleItem) -> EventDisplayColor {
@@ -785,18 +789,12 @@ struct DayCalendar: View {
         showNewEvent = true
     }
 
-    private var timelinePinch: some Gesture {
-        MagnifyGesture()
-            .updating($pinch) { value, scale, _ in scale = value.magnification }
-            .onEnded { value in timelineZoom = min(3, max(0.7, timelineZoom * value.magnification)) }
-    }
-
     private var periodSwipe: some Gesture {
         DragGesture(minimumDistance: 40)
             .onEnded { value in
                 let x = value.translation.width
                 let y = value.translation.height
-                guard dragPosition == nil, pinch == 1, abs(x) >= 65, abs(x) > abs(y) * 1.6 else { return }
+                guard dragPosition == nil, abs(x) >= 65, abs(x) > abs(y) * 1.6 else { return }
                 let component: Calendar.Component = display == .month ? .month : display == .week ? .weekOfYear : .day
                 if let next = mondayCalendar.date(byAdding: component, value: x < 0 ? 1 : -1, to: day) {
                     day = next
@@ -832,7 +830,7 @@ struct DayCalendar: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(String(index - leading + 1)).font(.caption.weight(.semibold))
                                     ForEach(items.prefix(2)) { item in
-                                        Text(item.title).font(.caption2).lineLimit(1)
+                                        Text(item.calendarTitle).font(.caption2).lineLimit(1)
                                             .foregroundStyle(eventColor(item))
                                     }
                                     if items.count > 2 { Text("+\(items.count - 2)").font(.caption2) }
@@ -863,7 +861,7 @@ struct DayCalendar: View {
                             Text(event.timeLabel)
                         } label: {
                             Label {
-                                ImportantTaskTitle(title: event.title, important: event.taskImportant == true)
+                                ImportantTaskTitle(title: event.calendarTitle, important: event.taskImportant == true)
                             } icon: {
                                 Image(systemName: "circle.fill")
                             }
