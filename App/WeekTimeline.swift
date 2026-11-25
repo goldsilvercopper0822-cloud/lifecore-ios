@@ -5,6 +5,7 @@ struct WeekTimeline: View {
     let days: [Date]
     let selected: Date
     let items: [ScheduleItem]
+    let actuals: [CalendarActual]?
     let openDay: (Date) -> Void
     let openEvent: (ScheduleItem) -> Void
     let dropTask: (String, Date) -> Bool
@@ -82,6 +83,19 @@ struct WeekTimeline: View {
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            if actuals != nil {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: gutter)
+                    ForEach(columns) { _ in
+                        HStack(spacing: 0) {
+                            Text(width >= 56 ? "予定" : "予").frame(width: width / 2)
+                            Text(width >= 56 ? "実績" : "実").foregroundStyle(.green).frame(width: width / 2)
+                        }
+                    }
+                }
+                .font(.system(size: 9, weight: .semibold))
+                .frame(height: 18)
+            }
             if columns.contains(where: { !$0.allDay.isEmpty }) {
                 Divider()
                 ScrollView {
@@ -148,7 +162,7 @@ struct WeekTimeline: View {
                             .frame(width: 0.5)
                             .allowsHitTesting(false)
                         ForEach(column.timed) { event in
-                            let lane = width / CGFloat(event.columns)
+                            let lane = (actuals == nil ? width : width / 2) / CGFloat(event.columns)
                             let height = CGFloat(event.end - event.start) / 60 * hourHeight
                             Button { openEvent(event.item) } label: {
                                 CalendarEventCard(item: event.item, showsTime: height >= 42 && lane >= 52, compact: true, tint: eventColor(event.item))
@@ -159,6 +173,10 @@ struct WeekTimeline: View {
                             .frame(width: max(1, lane - 2), height: max(1, height - 2))
                             .modifier(CalendarWorkDrag(item: event.item, previewDrag: previewDrag, finishDrag: finishDrag))
                             .offset(x: 1 + CGFloat(event.column) * lane, y: CGFloat(event.start) / 60 * hourHeight)
+                        }
+                        if let actuals {
+                            CalendarActualBlocks(records: actuals, day: column.day, width: width / 2, hourHeight: hourHeight)
+                                .offset(x: width / 2)
                         }
                         if JapanTime.calendar.isDateInToday(column.day) {
                             TimelineView(.everyMinute) { context in

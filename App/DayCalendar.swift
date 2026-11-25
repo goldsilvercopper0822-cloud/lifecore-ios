@@ -49,6 +49,8 @@ struct DayCalendar: View {
     @State private var proposedEventStart: Date?
     @State private var timelineZoom: CGFloat = 1
     @State private var showWorkActuals = false
+    @State private var actuals: [CalendarActual] = []
+    @State private var actualError: String?
     @Environment(\.horizontalSizeClass) private var widthClass
 
     private struct DropPlacement: Identifiable {
@@ -120,14 +122,20 @@ struct DayCalendar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            Button(showWorkActuals ? "実績を閉じる" : "実績を表示", systemImage: "checkmark.circle") {
-                showWorkActuals.toggle()
-                if showWorkActuals { inspectedEvent = nil }
+            if display != .month {
+                Button(showWorkActuals ? "実績を閉じる" : "実績を表示", systemImage: "checkmark.circle") {
+                    showWorkActuals.toggle()
+                    if showWorkActuals { inspectedEvent = nil }
+                }
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                if showWorkActuals, let actualError {
+                    Button("実績の再取得｜" + actualError) { Task { await loadActuals(period) } }
+                        .font(.caption).padding(.horizontal, 16)
+                }
             }
-                .font(.subheadline)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 6)
             if let colorImportResult {
                 Text(colorImportResult)
                     .font(.footnote)
@@ -165,7 +173,7 @@ struct DayCalendar: View {
                 }
                 switch display {
                 case .day:
-                    DayTimeline(day: day, items: events, openEvent: inspect,
+                    DayTimeline(day: day, items: events, actuals: showWorkActuals ? actuals : nil, openEvent: inspect,
                                 dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) })
                         .id(day)
@@ -174,7 +182,7 @@ struct DayCalendar: View {
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
-                                 items: calendarEvents,
+                                 items: calendarEvents, actuals: showWorkActuals ? actuals : nil,
                                  openDay: { day = $0; display = .day },
                                  openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
                                  previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) })
@@ -185,11 +193,7 @@ struct DayCalendar: View {
                 case .month:
                     monthCalendar.simultaneousGesture(periodSwipe)
                 }
-                if showWorkActuals {
-                    Divider()
-                    CalendarWorkActuals(day: day) { showWorkActuals = false }
-                        .frame(width: min(320, max(132, contentWidth * 0.4)))
-                } else if usesInspector, let inspectedEvent {
+                if usesInspector, let inspectedEvent {
                     Divider()
                     NavigationStack {
                         eventDetail(inspectedEvent, close: { self.inspectedEvent = nil }).id(inspectedEvent.id)
@@ -265,6 +269,10 @@ struct DayCalendar: View {
         .environment(\.calendar, JapanTime.calendar)
         .environment(\.timeZone, JapanTime.zone)
         .background(Color(uiColor: .systemBackground))
+        .task(id: active && showWorkActuals && display != .month ? period : nil) {
+            guard active, showWorkActuals, display != .month else { return }
+            await loadActuals(period)
+        }
         .task(id: active ? period : nil) {
             if active { await load(period, reset: true) }
         }
@@ -323,7 +331,6 @@ struct DayCalendar: View {
     }
 
     private func inspect(_ event: ScheduleItem) {
-        showWorkActuals = false
         if usesInspector { inspectedEvent = event }
         else { displayedEvent = event }
     }
@@ -781,6 +788,23 @@ struct DayCalendar: View {
     private func stepWeek(_ direction: Int) {
         if let next = mondayCalendar.date(byAdding: .weekOfYear, value: direction, to: day) {
             day = next
+        }
+    }
+
+    private func loadActuals(_ interval: DateInterval) async {
+        struct Feed: Decodable { let items: [CalendarActual] }
+        actualError = nil
+        actuals = []
+        do {
+            let feed: Feed = try await ServerTasks.send(path: "/api/calendar-app/actual-events", query: [
+                .init(name: "start", value: TaskPlanning.dayString(interval.start)),
+                .init(name: "end", value: TaskPlanning.dayString(interval.end))
+            ])
+            guard !Task.isCancelled, showWorkActuals, period == interval else { return }
+            actuals = feed.items
+        } catch {
+            guard !Task.isCancelled, showWorkActuals, period == interval else { return }
+            actualError = error.localizedDescription
         }
     }
 
@@ -1456,75 +1480,22 @@ private struct NewCalendarEvent: View {
     }
 }
 
-private struct CalendarWorkActuals: View {
-    private struct Feed: Decodable {
-        let items: [Work]
+struct CalendarActual: Decodable, Identifiable {
+    let id: String
+    let summary: String
+    let start: CalendarConnection.Boundary
+    let end: CalendarConnection.Boundary
+    let seconds: Double
+
+    var item: ScheduleItem? {
+        guard let start = start.parsed(), let end = end.parsed(), end >= start, seconds.isFinite else { return nil }
+        return .init(id: id, title: summary, start: start,
+                     end: start.addingTimeInterval(max(1, min(seconds, end.timeIntervalSince(start)))),
+                     allDay: false)
     }
 
-    private struct Work: Decodable, Identifiable {
-        let id: String
-        let summary: String
-        let start: CalendarConnection.Boundary
-        let end: CalendarConnection.Boundary
-        let seconds: Double
-    }
-
-    let day: Date
-    let close: () -> Void
-    @State private var records: [Work]?
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Text(JapanTime.date(day)).font(.subheadline.weight(.semibold))
-                Section("確定した作業実績") {
-                    if let error {
-                        Text(error).foregroundStyle(.secondary)
-                    } else if let records {
-                        if records.isEmpty { Text("この日の作業実績はありません").foregroundStyle(.secondary) }
-                        ForEach(records) { record in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Label(record.summary, systemImage: "checkmark.circle.fill")
-                                    .foregroundStyle(.green)
-                                if let start = record.start.parsed(), let end = record.end.parsed() {
-                                    Text("\(JapanTime.clock(start))〜\(JapanTime.clock(end))")
-                                }
-                                let totalSeconds = Int(record.seconds)
-                                Text("\(totalSeconds / 60)分\(totalSeconds % 60)秒")
-                            }
-                            .font(.subheadline)
-                        }
-                    } else {
-                        ProgressView("実績を取得中")
-                    }
-                }
-            }
-            .navigationTitle("作業実績")
-            .navigationBarTitleDisplayMode(.inline)
-            .environment(\.timeZone, JapanTime.zone)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("実績を閉じる", systemImage: "xmark", action: close).labelStyle(.iconOnly)
-                }
-            }
-            .task(id: TaskPlanning.dayString(day)) { await load() }
-            .refreshable { await load() }
-        }
-    }
-
-    private func load() async {
-        guard let interval = JapanTime.calendar.dateInterval(of: .day, for: day) else { return }
-        records = nil
-        error = nil
-        do {
-            let feed: Feed = try await ServerTasks.send(path: "/api/calendar-app/actual-events", query: [
-                .init(name: "start", value: TaskPlanning.dayString(interval.start)),
-                .init(name: "end", value: TaskPlanning.dayString(interval.end))
-            ])
-            if !Task.isCancelled, interval.contains(day) { records = feed.items }
-        } catch {
-            if !Task.isCancelled, interval.contains(day) { self.error = error.localizedDescription }
-        }
+    var duration: String {
+        let actual = Int(min(31_536_000, max(0, seconds.rounded(.down))))
+        return actual < 60 ? "\(actual)秒" : "\(actual / 60)分"
     }
 }

@@ -12,12 +12,12 @@ enum DayTimelineLayout {
         var id: String { item.id }
     }
 
-    static func events(_ items: [ScheduleItem], interval: DateInterval) -> [Event] {
+    static func events(_ items: [ScheduleItem], interval: DateInterval, minimumMinutes: Double = 25) -> [Event] {
         let dayEnd = interval.duration / 60
         let segments = items.filter { !$0.allDay }.compactMap { item -> (ScheduleItem, Double, Double)? in
             guard item.start < interval.end, item.end > interval.start else { return nil }
             let minute = max(0, item.start.timeIntervalSince(interval.start) / 60)
-            let end = min(dayEnd, max(minute + 25, item.end.timeIntervalSince(interval.start) / 60))
+            let end = min(dayEnd, max(minute + minimumMinutes, item.end.timeIntervalSince(interval.start) / 60))
             return (item, minute, end)
         }.sorted { a, b in
             if a.1 != b.1 { return a.1 < b.1 }
@@ -57,6 +57,7 @@ enum DayTimelineLayout {
 struct DayTimeline: View {
     let day: Date
     let items: [ScheduleItem]
+    let actuals: [CalendarActual]?
     let openEvent: (ScheduleItem) -> Void
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
@@ -106,70 +107,86 @@ struct DayTimeline: View {
     }
 
     private func timeline(events: [DayTimelineLayout.Event], width: CGFloat) -> some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(0..<24) { hour in
-                    HStack(alignment: .top, spacing: 6) {
-                        Text(String(format: "%02d:00", hour))
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: gutter, alignment: .trailing)
-                            .accessibilityIdentifier("calendar-hour-\(hour)")
-                        Rectangle()
-                            .fill(Color(uiColor: .separator))
-                            .frame(height: 0.5)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .frame(width: width - 8, height: hourHeight, alignment: .topLeading)
-                    .id(hour)
+        VStack(spacing: 0) {
+            if actuals != nil {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: gutter + 8)
+                    Text("予定").frame(width: max(1, width - gutter - 20) / 2)
+                    Text("実績").foregroundStyle(.green).frame(width: max(1, width - gutter - 20) / 2)
                 }
+                .font(.caption.weight(.semibold))
+                .frame(height: 22)
             }
-            .frame(width: width - 8, alignment: .leading)
-            .background {
-                CalendarEmptySlot { point in
-                    guard point.x >= gutter + 8,
-                          let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight) else { return }
-                    addAt(date)
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                let usableWidth = max(1, width - gutter - 20)
-                ZStack(alignment: .topLeading) {
-                    ForEach(events) { event in
-                        let width = usableWidth / CGFloat(event.columns)
-                        let height = CGFloat(event.end - event.start) / 60 * hourHeight
-                        Button { openEvent(event.item) } label: {
-                            CalendarEventCard(item: event.item, showsTime: height >= 42, tint: eventColor(event.item))
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(0..<24) { hour in
+                        HStack(alignment: .top, spacing: 6) {
+                            Text(String(format: "%02d:00", hour))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .frame(width: gutter, alignment: .trailing)
+                                .accessibilityIdentifier("calendar-hour-\(hour)")
+                            Rectangle()
+                                .fill(Color(uiColor: .separator))
+                                .frame(height: 0.5)
+                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("予定の詳細を表示")
-                        .accessibilityIdentifier("calendar-event-" + event.item.id)
-                        .frame(width: max(1, width - 3), height: max(1, height - 2))
-                        .modifier(CalendarWorkDrag(item: event.item, previewDrag: previewDrag, finishDrag: finishDrag))
-                        .offset(x: gutter + 8 + CGFloat(event.column) * width,
-                                y: CGFloat(event.start) / 60 * hourHeight)
-                    }
-                    if JapanTime.calendar.isDateInToday(day) {
-                        currentTimeLine(width: usableWidth)
+                        .frame(width: width - 8, height: hourHeight, alignment: .topLeading)
+                        .id(hour)
                     }
                 }
-                .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
+                .frame(width: width - 8, alignment: .leading)
+                .background {
+                    CalendarEmptySlot { point in
+                        guard point.x >= gutter + 8,
+                              let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight) else { return }
+                        addAt(date)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    let usableWidth = max(1, width - gutter - 20)
+                    ZStack(alignment: .topLeading) {
+                        let planWidth = actuals == nil ? usableWidth : usableWidth / 2
+                        ForEach(events) { event in
+                            let width = planWidth / CGFloat(event.columns)
+                            let height = CGFloat(event.end - event.start) / 60 * hourHeight
+                            Button { openEvent(event.item) } label: {
+                                CalendarEventCard(item: event.item, showsTime: height >= 42, tint: eventColor(event.item))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("予定の詳細を表示")
+                            .accessibilityIdentifier("calendar-event-" + event.item.id)
+                            .frame(width: max(1, width - 3), height: max(1, height - 2))
+                            .modifier(CalendarWorkDrag(item: event.item, previewDrag: previewDrag, finishDrag: finishDrag))
+                            .offset(x: gutter + 8 + CGFloat(event.column) * width,
+                                    y: CGFloat(event.start) / 60 * hourHeight)
+                        }
+                        if let actuals {
+                            CalendarActualBlocks(records: actuals, day: day, width: planWidth, hourHeight: hourHeight)
+                                .offset(x: gutter + 8 + planWidth)
+                        }
+                        if JapanTime.calendar.isDateInToday(day) {
+                            currentTimeLine(width: usableWidth)
+                        }
+                    }
+                    .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
+                }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    updateDropSurface(.init(frame: frame, gutter: gutter + 8,
+                                            columnWidth: max(1, width - gutter - 20),
+                                            hourHeight: hourHeight, days: [day]))
+                }
+                .contentShape(Rectangle())
+                .onDrop(of: [UTType.text], delegate: CalendarTaskDrop { point in
+                    guard point.x >= gutter + 8,
+                          let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight)
+                    else { return nil }
+                    return date
+                } place: { value, date in dropTask(value, date) })
+                .padding(.top, 6)
+                .padding(.trailing, 8)
+                .background(CalendarPinchAnchor(zoom: $zoom))
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                updateDropSurface(.init(frame: frame, gutter: gutter + 8,
-                                        columnWidth: max(1, width - gutter - 20),
-                                        hourHeight: hourHeight, days: [day]))
-            }
-            .contentShape(Rectangle())
-            .onDrop(of: [UTType.text], delegate: CalendarTaskDrop { point in
-                guard point.x >= gutter + 8,
-                      let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight)
-                else { return nil }
-                return date
-            } place: { value, date in dropTask(value, date) })
-            .padding(.top, 6)
-            .padding(.trailing, 8)
-            .background(CalendarPinchAnchor(zoom: $zoom))
         }
     }
 
@@ -319,5 +336,47 @@ struct CalendarEmptySlot: View {
                         add(drag.startLocation)
                     }
             )
+    }
+}
+
+struct CalendarActualBlocks: View {
+    let records: [CalendarActual]
+    let day: Date
+    let width: CGFloat
+    let hourHeight: CGFloat
+
+    var body: some View {
+        let start = JapanTime.calendar.startOfDay(for: day)
+        let events = DayTimelineLayout.events(records.compactMap(\.item),
+            interval: DateInterval(start: start, duration: 86400), minimumMinutes: 0)
+        let durations = Dictionary(records.map { ($0.id, $0.duration) }, uniquingKeysWith: { first, _ in first })
+        ZStack(alignment: .topLeading) {
+            Rectangle().fill(Color.secondary.opacity(0.35)).frame(width: 1)
+                .accessibilityHidden(true)
+            ForEach(events) { event in
+                let lane = width / CGFloat(event.columns)
+                let height = max(3, CGFloat(event.end - event.start) / 60 * hourHeight)
+                VStack(alignment: .leading, spacing: 1) {
+                    if height >= 16 {
+                        Text(durations[event.item.id] ?? "").font(.caption2.weight(.semibold)).lineLimit(1)
+                    }
+                    if height >= 31 {
+                        Text(event.item.title).font(.caption2).lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 3)
+                .frame(width: max(1, lane - 2), height: height, alignment: .topLeading)
+                .foregroundStyle(.green)
+                .background(.green.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1).fill(.green).frame(width: 2)
+                }
+                .clipped()
+                .accessibilityLabel("実績、\(event.item.title)、\(event.item.timeLabel)、\(durations[event.item.id] ?? "")")
+                .offset(x: CGFloat(event.column) * lane + 1, y: CGFloat(event.start) / 60 * hourHeight)
+            }
+        }
+        .frame(width: width, height: hourHeight * 24, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 }
