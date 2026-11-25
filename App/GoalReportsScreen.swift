@@ -5,6 +5,7 @@ struct GoalReportsScreen: View {
         var id = UUID()
         var title: String
         var sourceID: String?
+        var criteria: String?
         var reports: [Report] = []
 
         var recordedToday: Bool { reports.contains { $0.day == TaskPlanning.dayString(.now) } }
@@ -17,6 +18,7 @@ struct GoalReportsScreen: View {
         var attempt: String
         var result: String
         var next: String
+        var cause: String?
     }
 
     struct RegisteredGoal: Decodable, Identifiable {
@@ -31,72 +33,106 @@ struct GoalReportsScreen: View {
     @State private var loadError = false
     @State private var error: String?
     @State private var showAdd = false
-    @State private var title = ""
+    @State private var selectedGoalID: UUID?
     @State private var showRegistered = false
     @State private var registered: [RegisteredGoal]?
     @State private var connectionError = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if loadError {
-                    Button("保存した目標を再読み込み", action: load)
-                } else if loaded {
-                    if goals.isEmpty {
-                        Text("目標を追加すると、その目標の失敗報告書を書けます。")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(goals) { goal in
-                        NavigationLink {
-                            goalDetail(goal.id)
-                        } label: {
-                            HStack {
-                                Text(goal.title)
-                                if goal.recordedToday {
-                                    Spacer()
-                                    Label("今日の記録あり", systemImage: "checkmark.circle")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+        GeometryReader { geometry in
+            let wide = geometry.size.width >= 600
+            HStack(spacing: 0) {
+                NavigationStack {
+                    goalList(wide: wide)
+                }
+                .frame(width: wide ? min(300, geometry.size.width * 0.4) : nil)
+                if wide {
+                    Divider()
+                    NavigationStack {
+                        if let selectedGoalID {
+                            goalDetail(selectedGoalID)
+                        } else {
+                            ContentUnavailableView("目標を選択", systemImage: "target")
                         }
                     }
-                    Section {
-                        Button("登録済みの目標を選ぶ", systemImage: "link") {
-                            showRegistered = true
-                        }
-                    } footer: {
-                        Text("このリストと報告書はこの端末に保存されます。")
-                    }
+                    .id(selectedGoalID)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .navigationTitle("目標リスト")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("目標を追加", systemImage: "plus") { showAdd = true }.disabled(!loaded)
-                }
-            }
-            .alert("目標を追加", isPresented: $showAdd) {
-                TextField("目標名", text: $title)
-                Button("追加") { add(title); title = "" }.disabled(title.trimmed.isEmpty)
-                Button("キャンセル", role: .cancel) { title = "" }
-            }
-            .alert("目標リスト", isPresented: Binding(
-                get: { error != nil }, set: { if !$0 { error = nil } }
-            )) {
-                Button("閉じる", role: .cancel) {}
-            } message: {
-                Text(error ?? "")
-            }
-            .sheet(isPresented: $showRegistered) { registeredSheet }
-            .task { if !loaded { load() } }
         }
+        .sheet(isPresented: $showAdd) {
+            GoalCriteriaEditor(title: "", criteria: "") { name, criteria in
+                add(name, criteria: criteria)
+            }
+        }
+        .alert("目標リスト", isPresented: Binding(
+            get: { error != nil }, set: { if !$0 { error = nil } }
+        )) {
+            Button("閉じる", role: .cancel) {}
+        } message: {
+            Text(error ?? "")
+        }
+        .sheet(isPresented: $showRegistered) { registeredSheet }
+        .task { if !loaded { load() } }
+    }
+
+    private func goalList(wide: Bool) -> some View {
+        List {
+            if loadError {
+                Button("保存した目標を再読み込み", action: load)
+            } else if loaded {
+                if goals.isEmpty {
+                    Text("目標を追加すると、その目標の失敗報告書を書けます。")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(goals) { goal in
+                    if wide {
+                        Button { selectedGoalID = goal.id } label: { goalRow(goal) }
+                            .buttonStyle(.plain)
+                            .listRowBackground(selectedGoalID == goal.id ? Color.accentColor.opacity(0.14) : nil)
+                            .accessibilityAddTraits(selectedGoalID == goal.id ? .isSelected : [])
+                    } else {
+                        NavigationLink { goalDetail(goal.id) } label: { goalRow(goal) }
+                    }
+                }
+                Section {
+                    Button("登録済みの目標を選ぶ", systemImage: "link") { showRegistered = true }
+                } footer: {
+                    Text("このリストと報告書はこの端末に保存されます。")
+                }
+            }
+        }
+        .navigationTitle("目標リスト")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("目標を追加", systemImage: "plus") { showAdd = true }.disabled(!loaded)
+            }
+        }
+    }
+
+    private func goalRow(_ goal: Goal) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(goal.title)
+            if goal.recordedToday {
+                Label("今日の記録あり", systemImage: "checkmark.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
     private func goalDetail(_ id: UUID) -> some View {
         if let goal = goals.first(where: { $0.id == id }) {
-            GoalReportDetail(goal: goal) { report in
+            GoalReportDetail(goal: goal, saveCriteria: { name, criteria in
+                guard let index = goals.firstIndex(where: { $0.id == id }) else { return false }
+                var updated = goals
+                updated[index].title = name
+                updated[index].criteria = criteria
+                return save(updated)
+            }) { report in
                 guard let index = goals.firstIndex(where: { $0.id == id }) else { return false }
                 var updated = goals
                 updated[index].reports.insert(report, at: 0)
@@ -111,8 +147,12 @@ struct GoalReportsScreen: View {
                 if let registered {
                     if registered.isEmpty { Text("登録済みの目標はありません。") }
                     ForEach(registered) { goal in
-                        Button(goal.title) {
-                            if add(goal.title, sourceID: goal.id) { showRegistered = false }
+                        NavigationLink(goal.title) {
+                            GoalCriteriaEditor(title: goal.title, criteria: "", embedded: true) { name, criteria in
+                                guard add(name, criteria: criteria, sourceID: goal.id) else { return false }
+                                showRegistered = false
+                                return true
+                            }
                         }
                         .disabled(goals.contains { $0.sourceID == goal.id })
                     }
@@ -143,12 +183,13 @@ struct GoalReportsScreen: View {
     }
 
     @discardableResult
-    private func add(_ name: String, sourceID: String? = nil) -> Bool {
-        guard loaded, !name.trimmed.isEmpty,
+    private func add(_ name: String, criteria: String, sourceID: String? = nil) -> Bool {
+        guard loaded, !name.trimmed.isEmpty, !criteria.trimmed.isEmpty,
               sourceID == nil || !goals.contains(where: { $0.sourceID == sourceID }) else { return false }
-        let saved = save(goals + [Goal(title: name.trimmed, sourceID: sourceID)])
-        if !saved { error = "目標を保存できませんでした。" }
-        return saved
+        let goal = Goal(title: name.trimmed, sourceID: sourceID, criteria: criteria.trimmed)
+        guard save(goals + [goal]) else { return false }
+        selectedGoalID = goal.id
+        return true
     }
 
     private func load() {
@@ -182,31 +223,49 @@ struct GoalReportsScreen: View {
 
 private struct GoalReportDetail: View {
     let goal: GoalReportsScreen.Goal
+    let saveCriteria: (String, String) -> Bool
     let save: (GoalReportsScreen.Report) -> Bool
     @State private var editor: Editor?
 
     private enum Editor: String, Identifiable {
-        case report, tomorrow
+        case report, tomorrow, criteria
         var id: Self { self }
     }
 
     var body: some View {
         List {
+            Section("達成条件") {
+                Text(goal.criteria ?? "未設定").foregroundStyle(goal.criteria == nil ? Color.secondary : Color.primary)
+                Button("目標・達成条件を編集", systemImage: "pencil") { editor = .criteria }
+            }
             Section {
                 Button("今日の失敗報告を書く", systemImage: "square.and.pencil") { editor = .report }
                 Button("明日試すことを書く", systemImage: "arrow.right.circle") { editor = .tomorrow }
             }
-            Section("過去の記録") {
-                if goal.reports.isEmpty { Text("まだ記録がありません。").foregroundStyle(.secondary) }
-                ForEach(goal.reports) { report in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(report.day + (report.isPlan ? "・明日試すこと" : "・失敗報告"))
-                            .font(.caption).foregroundStyle(.secondary)
-                        if !report.isPlan {
-                            reportField("今日試したこと", report.attempt)
-                            reportField("結果", report.result)
+            Section("試したこと・失敗理由") {
+                let reports = goal.reports.filter { !$0.isPlan }
+                if reports.isEmpty { Text("まだ失敗報告がありません。").foregroundStyle(.secondary) }
+                ForEach(reports) { report in
+                    NavigationLink {
+                        reportDetail(report)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(report.attempt).lineLimit(2)
+                            Text(report.cause ?? report.result).lineLimit(1)
+                                .font(.subheadline).foregroundStyle(.secondary)
+                            Text(report.day).font(.caption).foregroundStyle(.secondary)
                         }
-                        reportField(report.isPlan ? "明日試すこと" : "次に変えること", report.next)
+                    }
+                }
+            }
+            let plans = goal.reports.filter(\.isPlan)
+            if !plans.isEmpty {
+                Section("明日試すこと") {
+                    ForEach(plans) { report in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(report.next)
+                            Text(report.day).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -214,14 +273,81 @@ private struct GoalReportDetail: View {
         .navigationTitle(goal.title)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editor) { kind in
-            GoalReportEditor(goalTitle: goal.title, isPlan: kind == .tomorrow, save: save)
+            if kind == .criteria {
+                GoalCriteriaEditor(title: goal.title, criteria: goal.criteria ?? "", save: saveCriteria)
+            } else {
+                GoalReportEditor(goalTitle: goal.title, isPlan: kind == .tomorrow, save: save)
+            }
         }
     }
 
-    private func reportField(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption.weight(.semibold))
-            Text(value)
+    private func reportDetail(_ report: GoalReportsScreen.Report) -> some View {
+        List {
+            Section { LabeledContent("記録日", value: report.day) }
+            if let cause = report.cause {
+                Section("本件の概要") { Text(report.result) }
+                Section("発生理由・背景") { Text(cause) }
+                Section("現在実行している対応策") { Text(report.attempt) }
+                Section("再発防止策") { Text(report.next) }
+            } else {
+                Section("今日試したこと") { Text(report.attempt) }
+                Section("結果") { Text(report.result) }
+                Section("次に変えること") { Text(report.next) }
+            }
+        }
+        .textSelection(.enabled)
+        .navigationTitle("失敗報告書")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct GoalCriteriaEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @State private var criteria: String
+    let embedded: Bool
+    let save: (String, String) -> Bool
+    @State private var failed = false
+
+    init(title: String, criteria: String, embedded: Bool = false, save: @escaping (String, String) -> Bool) {
+        _title = State(initialValue: title)
+        _criteria = State(initialValue: criteria)
+        self.embedded = embedded
+        self.save = save
+    }
+
+    var body: some View {
+        if embedded {
+            form
+        } else {
+            NavigationStack { form }
+        }
+    }
+
+    private var form: some View {
+        Form {
+            TextField("目標名", text: $title)
+            Section("達成条件") {
+                TextField("何ができたら達成か", text: $criteria, axis: .vertical)
+                    .lineLimit(3...8)
+            }
+            if failed { Text("保存できませんでした。入力内容を保持しています。") }
+        }
+        .navigationTitle("目標・達成条件")
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("キャンセル") { dismiss() }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    if save(title.trimmed, criteria.trimmed) {
+                        if !embedded { dismiss() }
+                    } else {
+                        failed = true
+                    }
+                }
+                .disabled(title.trimmed.isEmpty || criteria.trimmed.isEmpty)
+            }
         }
     }
 }
@@ -235,6 +361,7 @@ private struct GoalReportEditor: View {
     @State private var day = TaskPlanning.dayString(.now)
     @State private var attempt = ""
     @State private var result = ""
+    @State private var cause = ""
     @State private var next = ""
     @State private var error = false
 
@@ -246,10 +373,11 @@ private struct GoalReportEditor: View {
                     LabeledContent("記録日", value: day)
                 }
                 if !isPlan {
-                    field("今日試したこと", text: $attempt)
-                    field("結果", text: $result)
+                    field("本件の概要", text: $result)
+                    field("発生理由・背景", text: $cause)
+                    field("現在実行している対応策", text: $attempt)
                 }
-                field(isPlan ? "明日試すこと" : "次に変えること", text: $next)
+                field(isPlan ? "明日試すこと" : "再発防止策", text: $next)
                 if error {
                     Text("保存できませんでした。入力内容を保持しています。").foregroundStyle(.secondary)
                 }
@@ -261,7 +389,7 @@ private struct GoalReportEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存", action: submit)
-                        .disabled(next.trimmed.isEmpty || (!isPlan && (attempt.trimmed.isEmpty || result.trimmed.isEmpty)))
+                        .disabled(next.trimmed.isEmpty || (!isPlan && (attempt.trimmed.isEmpty || result.trimmed.isEmpty || cause.trimmed.isEmpty)))
                 }
             }
         }
@@ -276,7 +404,8 @@ private struct GoalReportEditor: View {
 
     private func submit() {
         let report = GoalReportsScreen.Report(day: day, isPlan: isPlan, attempt: attempt.trimmed,
-                                               result: result.trimmed, next: next.trimmed)
+                                               result: result.trimmed, next: next.trimmed,
+                                               cause: isPlan ? nil : cause.trimmed)
         if save(report) { dismiss() } else { error = true }
     }
 }
