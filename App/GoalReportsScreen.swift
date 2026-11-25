@@ -34,6 +34,7 @@ struct GoalReportsScreen: View {
     @State private var error: String?
     @State private var showAdd = false
     @State private var selectedGoalID: UUID?
+    @State private var editingGoal: Goal?
     @State private var showRegistered = false
     @State private var registered: [RegisteredGoal]?
     @State private var connectionError = false
@@ -65,6 +66,11 @@ struct GoalReportsScreen: View {
                 add(name, criteria: criteria)
             }
         }
+        .sheet(item: $editingGoal) { goal in
+            GoalCriteriaEditor(title: goal.title, criteria: goal.criteria ?? "") { name, criteria in
+                updateGoal(goal.id, name: name, criteria: criteria)
+            }
+        }
         .alert("目標リスト", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
         )) {
@@ -86,13 +92,19 @@ struct GoalReportsScreen: View {
                         .foregroundStyle(.secondary)
                 }
                 ForEach(goals) { goal in
-                    if wide {
-                        Button { selectedGoalID = goal.id } label: { goalRow(goal) }
-                            .buttonStyle(.plain)
-                            .listRowBackground(selectedGoalID == goal.id ? Color.accentColor.opacity(0.14) : nil)
-                            .accessibilityAddTraits(selectedGoalID == goal.id ? .isSelected : [])
-                    } else {
-                        NavigationLink { goalDetail(goal.id) } label: { goalRow(goal) }
+                    Group {
+                        if wide {
+                            Button { selectedGoalID = goal.id } label: { goalRow(goal) }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selectedGoalID == goal.id ? .isSelected : [])
+                        } else {
+                            NavigationLink { goalDetail(goal.id) } label: { goalRow(goal) }
+                        }
+                    }
+                    .listRowBackground(wide && selectedGoalID == goal.id ? Color.accentColor.opacity(0.14) : nil)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button("編集", systemImage: "pencil") { editingGoal = goal }
+                            .tint(.accentColor)
                     }
                 }
                 Section {
@@ -127,11 +139,7 @@ struct GoalReportsScreen: View {
     private func goalDetail(_ id: UUID) -> some View {
         if let goal = goals.first(where: { $0.id == id }) {
             GoalReportDetail(goal: goal, saveCriteria: { name, criteria in
-                guard let index = goals.firstIndex(where: { $0.id == id }) else { return false }
-                var updated = goals
-                updated[index].title = name
-                updated[index].criteria = criteria
-                return save(updated)
+                updateGoal(id, name: name, criteria: criteria)
             }) { report in
                 guard let index = goals.firstIndex(where: { $0.id == id }) else { return false }
                 var updated = goals
@@ -139,6 +147,14 @@ struct GoalReportsScreen: View {
                 return save(updated)
             }
         }
+    }
+
+    private func updateGoal(_ id: UUID, name: String, criteria: String) -> Bool {
+        guard let index = goals.firstIndex(where: { $0.id == id }) else { return false }
+        var updated = goals
+        updated[index].title = name
+        updated[index].criteria = criteria
+        return save(updated)
     }
 
     private var registeredSheet: some View {
