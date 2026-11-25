@@ -47,7 +47,7 @@ struct LIFECOREApp: App {
     @State private var openNotificationSettingsAfterMenu = false
     @State private var availableWidth: CGFloat = 0
     private enum UtilityPage {
-        case goals, notes
+        case goals, notes, gantt
     }
 
     @State private var utilityPage: UtilityPage?
@@ -84,7 +84,7 @@ struct LIFECOREApp: App {
                             }
                             .accessibilityIdentifier("main-web-back")
                             Spacer()
-                            Text(utilityPage == .goals ? "目標リスト" : utilityPage == .notes ? "即時メモ" : mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
+                            Text(utilityPage == .goals ? "目標リスト" : utilityPage == .notes ? "即時メモ" : utilityPage == .gantt ? "ガントチャート" : mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
                             Spacer()
                         } else {
                             Spacer()
@@ -101,6 +101,11 @@ struct LIFECOREApp: App {
                         }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(unreadMessagePeople.map { "メッセージ、未読の相手 \($0)件" } ?? "メッセージ")
+                        Button { openChecks() } label: {
+                            Image(systemName: "checkmark.circle")
+                                .frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("チェック一覧")
                         .padding(.trailing, 6)
                     }
                     .background(.bar)
@@ -270,6 +275,7 @@ struct LIFECOREApp: App {
                             switch utilityPage {
                             case .goals: GoalReportsScreen()
                             case .notes: QuickNotesScreen()
+                            case .gantt: NavigationStack { NativeGanttScreen() }
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -417,7 +423,18 @@ struct LIFECOREApp: App {
         }
     }
 
+    private func openChecks() {
+        openWebPage(.messages)
+        var address = URLComponents(url: MainWebPage.messages.url, resolvingAgainstBaseURL: false)!
+        address.queryItems = [URLQueryItem(name: "lifecore_open", value: "checks")]
+        if let url = address.url { mainWeb = LIFECOREWebDestination(url: url) }
+    }
+
     private func openWebPage(_ page: MainWebPage) {
+        if page == .gantt {
+            openUtility(.gantt)
+            return
+        }
         showMenu = false
         utilityPage = nil
         mainWebPage = page

@@ -35,10 +35,7 @@ enum MainWebPage: String, CaseIterable {
         switch self {
         case .messages: return LIFECOREWebAddress.home.appendingPathComponent("messages")
         case .taskManagement: return LIFECOREWebAddress.tasks
-        case .gantt:
-            var address = URLComponents(url: LIFECOREWebAddress.tasks, resolvingAgainstBaseURL: false)!
-            address.queryItems = (address.queryItems ?? []) + [URLQueryItem(name: "lifecore_view", value: "gantt")]
-            return address.url!
+        case .gantt: return LIFECOREWebAddress.tasks
         case .home: return LIFECOREWebAddress.home
         default:
             var address = URLComponents(url: LIFECOREWebAddress.tasks, resolvingAgainstBaseURL: false)!
@@ -77,7 +74,7 @@ struct MainAppMenu: View {
                     .accessibilityAddTraits(item.selected ? .isSelected : [])
                 }
             }
-            Section("Web版の機能") {
+            Section("その他の機能") {
                 ForEach(MainWebPage.allCases, id: \.self) { page in
                     Button { openWeb(page) } label: {
                         HStack {

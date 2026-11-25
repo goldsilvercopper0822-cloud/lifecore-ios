@@ -127,6 +127,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
             installMainNavigation(in: configuration, coordinator: context.coordinator)
             installMainSidebarAppearance(in: configuration)
             installTaskViewSelection(in: configuration)
+            installChecksSelection(in: configuration)
         }
         let browser = WKWebView(frame: .zero, configuration: configuration)
         updateVisibility(of: browser)
@@ -178,16 +179,14 @@ private struct LIFECOREWebView: UIViewRepresentable {
     }
 
     private func installTaskViewSelection(in configuration: WKWebViewConfiguration) {
+        guard panel == .board else { return }
         configuration.userContentController.addUserScript(WKUserScript(
             source: """
             (() => {
                 const { hostname, pathname, hash } = window.location;
                 if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html" || hash !== "#tasks") return;
-                const requested = new URLSearchParams(window.location.search).get("lifecore_view");
-                const view = requested === "gantt" ? "gantt" : "\((panel == .board) ? "board" : "")";
-                if (!view) return;
                 const selectTaskView = () => {
-                    const tab = document.getElementById("tv-tab-" + view);
+                    const tab = document.getElementById("tv-tab-board");
                     if (!tab || tab.disabled) return;
                     observer.disconnect();
                     if (tab.getAttribute("aria-selected") !== "true") tab.click();
@@ -195,6 +194,29 @@ private struct LIFECOREWebView: UIViewRepresentable {
                 const observer = new MutationObserver(selectTaskView);
                 observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
                 selectTaskView();
+            })();
+            """,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
+    }
+
+    private func installChecksSelection(in configuration: WKWebViewConfiguration) {
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+            (() => {
+                const { hostname, pathname, search } = window.location;
+                if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/messages"
+                    || new URLSearchParams(search).get("lifecore_open") !== "checks") return;
+                const open = () => {
+                    const button = document.getElementById("checks-open");
+                    if (!button) return;
+                    observer.disconnect();
+                    button.click();
+                };
+                const observer = new MutationObserver(open);
+                observer.observe(document.documentElement, { childList: true, subtree: true });
+                open();
+                window.setTimeout(() => observer.disconnect(), 15000);
             })();
             """,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient

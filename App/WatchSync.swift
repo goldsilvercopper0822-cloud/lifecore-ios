@@ -6,7 +6,7 @@ import WidgetKit
 final class PhoneWatchSync: NSObject, WCSessionDelegate {
     private var current: WatchSnapshot?
     var handleTaskCommand: ((WatchTaskCommand) -> Bool)?
-    var handleRefresh: (() -> Void)?
+    var handleRefresh: (() async -> Void)?
 
     override init() {
         super.init()
@@ -21,7 +21,7 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
         let events = schedule.filter { $0.end > today }
             .sorted { ($0.start, $0.id) < ($1.start, $1.id) }
             .prefix(48)
-            .map { ScheduleItem(id: $0.id, title: String($0.title.prefix(160)), start: $0.start,
+            .map { ScheduleItem(id: $0.id, title: String($0.calendarTitle.prefix(160)), start: $0.start,
                                 end: $0.end, allDay: $0.allDay) }
 
         let important = tasks.filter { $0.important && $0.phase != .completed }
@@ -33,7 +33,7 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
 
         let snapshot = WatchSnapshot(schedule: fetchedAt == nil ? [] : events, calendarFetchedAt: fetchedAt,
                                      tasks: Array(important.prefix(32)), syncedAt: now, focus: focus)
-        if current?.tasks != snapshot.tasks, let data = try? JSONEncoder().encode(snapshot),
+        if (current?.tasks != snapshot.tasks || current?.schedule != snapshot.schedule), let data = try? JSONEncoder().encode(snapshot),
            WatchSnapshot.save(data) {
             WidgetCenter.shared.reloadTimelines(ofKind: "LIFECORE.NextImportantTask")
         }
@@ -70,12 +70,12 @@ final class PhoneWatchSync: NSObject, WCSessionDelegate {
             return
         }
         Task { @MainActor in
-            self.handleRefresh?()
             if let current = self.current, let data = try? JSONEncoder().encode(current) {
                 replyHandler([WatchSnapshot.contextKey: data])
             } else {
                 replyHandler([:])
             }
+            await self.handleRefresh?()
         }
     }
 

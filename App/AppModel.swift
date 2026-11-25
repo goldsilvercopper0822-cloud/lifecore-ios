@@ -48,7 +48,11 @@ final class AppModel: ObservableObject {
             }
             return applyTaskCommand(action.command, id: action.id)
         }
-        watchSync.handleRefresh = { [weak self] in self?.syncWatch() }
+        watchSync.handleRefresh = { [weak self] in
+            guard let self else { return }
+            if self.connected { _ = await self.refreshCalendar() }
+            self.syncWatch()
+        }
         refreshCaptures()
         syncWatch()
     }
@@ -293,7 +297,26 @@ final class AppModel: ObservableObject {
         defer { connecting = false }
         do {
             let fetchedAt = Date()
-            let events = try await CalendarConnection.fetch(token: token, now: fetchedAt)
+            let primary = try await CalendarConnection.fetch(token: token, now: fetchedAt)
+            let events: [ScheduleItem]
+            if let day = JapanTime.calendar.dateInterval(of: .day, for: fetchedAt),
+               let end = JapanTime.calendar.date(byAdding: .day, value: 1, to: day.end) {
+                let range = DateInterval(start: day.start, end: end)
+                async let local = try? TaskPlanning.events(in: range)
+                async let planner = try? TaskPlanning.plannerEvents(in: range)
+                let (localFeed, plannerFeed) = await (local, planner)
+                let groups = [(localFeed?.calendarItems(in: range), "lifecore-"), (plannerFeed, "planner-")]
+                let supplementary = groups.flatMap { items, prefix in
+                    items ?? schedule.filter {
+                        ($0.id.hasPrefix(prefix) || (prefix == "lifecore-" && $0.isDeadline == true))
+                            && $0.end > range.start && $0.start < range.end
+                    }
+                }
+                var seen = Set<String>()
+                events = (primary + supplementary).filter { seen.insert($0.id).inserted }
+            } else {
+                events = primary
+            }
             try Task.checkCancellation()
             if newToken != nil {
                 if let token {
