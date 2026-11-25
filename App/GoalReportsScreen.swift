@@ -26,7 +26,6 @@ struct GoalReportsScreen: View {
 
     private struct Growth: Decodable { let goals: [RegisteredGoal] }
 
-    @Environment(\.dismiss) private var dismiss
     @State private var goals: [Goal] = []
     @State private var loaded = false
     @State private var loadError = false
@@ -73,9 +72,6 @@ struct GoalReportsScreen: View {
             }
             .navigationTitle("目標リスト")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる") { dismiss() }
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button("目標を追加", systemImage: "plus") { showAdd = true }.disabled(!loaded)
                 }

@@ -163,6 +163,7 @@ struct DayCalendar: View {
                                 dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
                                 previewDrag: previewDrag, finishDrag: finishDrag)
                         .id(day)
+                        .scrollDisabled(dragPosition != nil)
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
@@ -171,6 +172,7 @@ struct DayCalendar: View {
                                  openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
                                  previewDrag: previewDrag, finishDrag: finishDrag)
                         .id(period.start)
+                        .scrollDisabled(dragPosition != nil)
                         .frame(maxHeight: .infinity)
                 case .month:
                     monthCalendar
@@ -316,11 +318,16 @@ struct DayCalendar: View {
 
     private func eventDetail(_ event: ScheduleItem, close: @escaping () -> Void) -> some View {
         List {
-            ImportantTaskTitle(title: event.title, important: event.taskImportant == true).font(.headline)
             if let id = event.linkedTaskID ?? CalendarWorkDrag.taskID(event) {
+                CalendarTaskNameEditor(taskID: id, title: event.title, important: event.taskImportant == true) {
+                    refreshAfterSave(event.start)
+                }
+                .id(id)
                 QuickImportantButton(taskID: id) {
                     refreshAfterSave(event.start)
                 }
+            } else {
+                ImportantTaskTitle(title: event.title, important: event.taskImportant == true).font(.headline)
             }
             if let id = CalendarWorkDrag.taskID(event) {
                 let task = TaskPlanning.UnscheduledTask(taskId: id, summary: event.title, deadlineDate: nil)

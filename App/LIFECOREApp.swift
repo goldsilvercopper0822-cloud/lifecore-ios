@@ -39,17 +39,18 @@ struct LIFECOREApp: App {
     @State private var showSchedule = false
     @State private var showSidebar = true
     @State private var showMenu = false
-    @State private var showQuickNotes = false
-    @State private var showGoalReports = false
-    @State private var showGoalsAfterMenu = false
     @State private var showFocusTimer = false
     @State private var finishingFocus = false
     @State private var finishFocusError: String?
     @State private var finishRequestID = UUID()
-    @State private var openQuickNotesAfterMenu = false
     @State private var showNotificationSettings = false
     @State private var openNotificationSettingsAfterMenu = false
     @State private var availableWidth: CGFloat = 0
+    private enum UtilityPage {
+        case goals, notes
+    }
+
+    @State private var utilityPage: UtilityPage?
     @State private var mainWeb: LIFECOREWebDestination?
     @State private var mainWebPage: MainWebPage?
     @State private var requestedTask: ServerTask?
@@ -76,13 +77,13 @@ struct LIFECOREApp: App {
                                 .frame(width: 44, height: 44)
                         }
                         .padding(.leading, 4)
-                        if mainWeb != nil {
-                            Button { mainWeb = nil } label: {
+                        if mainWeb != nil || utilityPage != nil {
+                            Button { mainWeb = nil; utilityPage = nil } label: {
                                 Label("戻る", systemImage: "chevron.left")
                             }
                             .accessibilityIdentifier("main-web-back")
                             Spacer()
-                            Text(mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
+                            Text(utilityPage == .goals ? "目標リスト" : utilityPage == .notes ? "即時メモ" : mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
                             Spacer()
                         } else {
                             Picker("LIFECORE内の画面を切り替える", selection: $tab) {
@@ -120,12 +121,13 @@ struct LIFECOREApp: App {
                     .accessibilityLabel("作業タイマーを開く")
                 }
                 HStack {
-                    dockButton("LIFECORE", icon: "house.fill", selected: service == .main && tab == .home && mainWeb == nil) {
+                    dockButton("LIFECORE", icon: "house.fill", selected: service == .main && tab == .home && mainWeb == nil && utilityPage == nil) {
                         service = .main
                         mainWeb = nil
+                        utilityPage = nil
                         tab = .home
                     }
-                    dockButton("タスク", icon: "checklist", selected: service == .main && tab == .tasks && mainWeb == nil) {
+                    dockButton("タスク", icon: "checklist", selected: service == .main && tab == .tasks && mainWeb == nil && utilityPage == nil) {
                         service = .main
                         openSection(.tasks)
                     }
@@ -160,17 +162,7 @@ struct LIFECOREApp: App {
                 }
             }
             .sheet(isPresented: $showFocusTimer) { focusTimerSheet }
-            .sheet(isPresented: $showQuickNotes) { QuickNotesScreen() }
-            .sheet(isPresented: $showGoalReports) { GoalReportsScreen() }
             .sheet(isPresented: $showMenu, onDismiss: {
-                if showGoalsAfterMenu {
-                    showGoalsAfterMenu = false
-                    showGoalReports = true
-                }
-                if openQuickNotesAfterMenu {
-                    openQuickNotesAfterMenu = false
-                    showQuickNotes = true
-                }
                 guard openNotificationSettingsAfterMenu else { return }
                 openNotificationSettingsAfterMenu = false
                 showNotificationSettings = true
@@ -201,6 +193,7 @@ struct LIFECOREApp: App {
                 guard identifier != nil else { return }
                 service = .main
                 mainWeb = nil
+                utilityPage = nil
                 tab = .home
             }
             .onChange(of: inbox.alarmTaskKey, initial: true) { _, key in
@@ -244,13 +237,23 @@ struct LIFECOREApp: App {
                     ForEach(Tab.allCases, id: \.self) { section in
                         if section == tab || visitedTabs.contains(section) {
                             content(for: section)
-                                .zIndex(section == tab && mainWeb == nil ? 1 : 0)
-                                .opacity(section == tab && mainWeb == nil ? 1 : 0)
-                                .allowsHitTesting(section == tab && mainWeb == nil)
-                                .accessibilityHidden(section != tab || mainWeb != nil)
+                                .zIndex(section == tab && mainWeb == nil && utilityPage == nil ? 1 : 0)
+                                .opacity(section == tab && mainWeb == nil && utilityPage == nil ? 1 : 0)
+                                .allowsHitTesting(section == tab && mainWeb == nil && utilityPage == nil)
+                                .accessibilityHidden(section != tab || mainWeb != nil || utilityPage != nil)
                         }
                     }
-                    if let mainWeb {
+                    if let utilityPage {
+                        Group {
+                            switch utilityPage {
+                            case .goals: GoalReportsScreen()
+                            case .notes: QuickNotesScreen()
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color(uiColor: .systemBackground))
+                        .zIndex(2)
+                    } else if let mainWeb {
                         LIFECOREWebScreen(service: .main, destination: mainWeb, isVisible: service == .main,
                                           openService: openService, openSection: openSection)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -335,31 +338,22 @@ struct LIFECOREApp: App {
         return max(0, Int(date.timeIntervalSince(start)))
     }
 
-    private func openGoalReports() {
-        if showMenu {
-            showGoalsAfterMenu = true
-            showMenu = false
-        } else {
-            showGoalReports = true
-        }
+    private func openUtility(_ page: UtilityPage) {
+        mainWeb = nil
+        utilityPage = page
+        showMenu = false
     }
 
     private var appMenu: some View {
         MainAppMenu(items: [
             .init(title: "タスクを追加", icon: "plus.circle", selected: false, action: openTaskCreation),
-            .init(title: "目標リスト", icon: "target", selected: false, action: openGoalReports),
-            .init(title: "即時メモ", icon: "note.text", selected: false) {
-                if showMenu {
-                    openQuickNotesAfterMenu = true
-                    showMenu = false
-                } else {
-                    showQuickNotes = true
-                }
-            }
+            .init(title: "目標リスト", icon: "target", selected: utilityPage == .goals) { openUtility(.goals) },
+            .init(title: "即時メモ", icon: "note.text", selected: utilityPage == .notes) { openUtility(.notes) }
         ] + Tab.allCases.map { section in
-            .init(title: section.title, icon: section.icon, selected: section == tab && mainWeb == nil) {
+            .init(title: section.title, icon: section.icon, selected: section == tab && mainWeb == nil && utilityPage == nil) {
                 showMenu = false
                 mainWeb = nil
+                utilityPage = nil
                 tab = section
             }
         } + [
@@ -381,6 +375,7 @@ struct LIFECOREApp: App {
     }
 
     private func openService(_ entry: LIFECOREService, url: URL) {
+        utilityPage = nil
         if entry == .main {
             mainWebPage = nil
             mainWeb = LIFECOREWebDestination(url: url)
@@ -388,12 +383,14 @@ struct LIFECOREApp: App {
             return
         }
         mainWeb = nil
+        utilityPage = nil
         destinations[entry] = LIFECOREWebDestination(url: url)
         service = entry
     }
 
     private func openWebPage(_ page: MainWebPage) {
         showMenu = false
+        utilityPage = nil
         mainWebPage = page
         mainWeb = LIFECOREWebDestination(url: page.url)
     }
@@ -403,21 +400,21 @@ struct LIFECOREApp: App {
         switch section {
         case .home:
             NavigationStack {
-                NativeHome(active: service == .main && mainWeb == nil && tab == .home,
+                NativeHome(active: service == .main && mainWeb == nil && utilityPage == nil && tab == .home,
                            openTask: openServerTask, openTasks: { openSection(.tasks) },
                            openCalendar: { openSection(.calendar) }, addTask: openTaskCreation, openWeb: openWebPage)
             }
         case .today:
-            DayCalendar(model: model, active: service == .main && mainWeb == nil && tab == .today)
+            DayCalendar(model: model, active: service == .main && mainWeb == nil && utilityPage == nil && tab == .today)
         case .board:
             NavigationStack {
-                NativeTaskBoard(active: service == .main && mainWeb == nil && tab == .board) {
+                NativeTaskBoard(active: service == .main && mainWeb == nil && utilityPage == nil && tab == .board) {
                     openWebPage(.taskManagement)
                 }
             }
         case .tasks:
             NavigationStack(path: $taskPath) {
-                TaskList(model: model, active: service == .main && mainWeb == nil && tab == .tasks,
+                TaskList(model: model, active: service == .main && mainWeb == nil && utilityPage == nil && tab == .tasks,
                          requestedTask: $requestedTask, requestedNewTask: $requestedNewTask) {
                     openWebPage(.taskManagement)
                 }
@@ -466,6 +463,7 @@ struct LIFECOREApp: App {
 
     private func openSection(_ section: LIFECORESection) {
         mainWeb = nil
+        utilityPage = nil
         switch section {
         case .tasks:
             taskPath = NavigationPath()
@@ -477,6 +475,7 @@ struct LIFECOREApp: App {
 
     private func open(_ route: AppRoute) {
         mainWeb = nil
+        utilityPage = nil
         service = .main
         switch route {
         case .today:
@@ -510,7 +509,6 @@ private struct TopPickerStyle: ViewModifier {
 }
 
 private struct QuickNotesScreen: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
     @State private var notes: [QuickNote] = []
@@ -541,9 +539,6 @@ private struct QuickNotesScreen: View {
                 }
             }
             .navigationTitle("即時メモ")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
-            }
             .task(id: scenePhase) {
                 if scenePhase == .active { reload() }
             }

@@ -310,7 +310,7 @@ struct SavedTaskEditor: View {
         var due = Date.now
     }
 
-    private struct Snapshot: Decodable {
+    struct Snapshot: Decodable {
         struct Task: Decodable {
             struct BusinessLink: Decodable { let projectId: String? }
             let id: Int
@@ -320,6 +320,9 @@ struct SavedTaskEditor: View {
             let owner: String?
             let waitingReason: String?
             let waitingFor: String?
+            let waitingForProfileId: String?
+            let holdReason: String?
+            let reviewDate: String?
             let followUpDate: String?
             let dueDate: String?
             let dueAt: String?

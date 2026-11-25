@@ -204,6 +204,7 @@ struct CalendarEventCard: View {
 }
 
 struct CalendarWorkDrag: ViewModifier {
+    @GestureState private var moving = false
     let item: ScheduleItem
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
@@ -213,6 +214,9 @@ struct CalendarWorkDrag: ViewModifier {
             content.simultaneousGesture(
                 LongPressGesture(minimumDuration: 0.4)
                     .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+                    .updating($moving) { value, moving, _ in
+                        if case .second(true, _) = value { moving = true }
+                    }
                     .onChanged { value in
                         if case .second(true, let drag) = value { previewDrag(item.title, drag?.location, item.end.timeIntervalSince(item.start)) }
                     }
@@ -224,6 +228,9 @@ struct CalendarWorkDrag: ViewModifier {
                         }
                     }
             )
+            .onChange(of: moving) { _, moving in
+                if !moving { previewDrag(item.title, nil, item.end.timeIntervalSince(item.start)) }
+            }
         } else {
             content
         }
