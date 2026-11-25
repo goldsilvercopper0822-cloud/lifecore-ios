@@ -12,8 +12,11 @@ struct WeekTimeline: View {
     let updateDropSurface: (CalendarDropSurface) -> Void
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
+    let zoom: CGFloat
+    let addAt: (Date) -> Void
 
-    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 54
+    @ScaledMetric(relativeTo: .caption) private var baseHourHeight: CGFloat = 54
+    private var hourHeight: CGFloat { baseHourHeight * zoom }
     @ScaledMetric(relativeTo: .caption) private var preferredGutter: CGFloat = 46
 
     var body: some View {
@@ -174,6 +177,15 @@ struct WeekTimeline: View {
                 }
             }
             .padding(.leading, gutter)
+        }
+        .background {
+            CalendarEmptySlot { point in
+                guard point.x >= gutter, point.x < gutter + gridWidth else { return }
+                let index = Int((point.x - gutter) / width)
+                guard columns.indices.contains(index),
+                      let date = CalendarWorkDrag.date(day: columns[index].day, y: point.y, hourHeight: hourHeight) else { return }
+                addAt(date)
+            }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             updateDropSurface(.init(frame: frame, gutter: gutter, columnWidth: width,

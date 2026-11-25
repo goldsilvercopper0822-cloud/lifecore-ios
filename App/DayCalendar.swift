@@ -46,6 +46,11 @@ struct DayCalendar: View {
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
     @State private var showNewEvent = false
+    @State private var proposedEventStart: Date?
+    @State private var timelineZoom: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+
+    private var visibleZoom: CGFloat { min(3, max(0.7, timelineZoom * pinch)) }
     @State private var showWorkActuals = false
     @Environment(\.horizontalSizeClass) private var widthClass
 
@@ -78,6 +83,7 @@ struct DayCalendar: View {
 
     private var period: DateInterval {
         let calendar = mondayCalendar
+        if display == .month { return calendar.dateInterval(of: .month, for: day)! }
         return calendar.dateInterval(of: display == .week ? .weekOfYear : .day, for: day)!
     }
 
@@ -109,7 +115,7 @@ struct DayCalendar: View {
                         Text("この端末に保存された色を、共有の色が未設定の予定に反映します。")
                     }
                 }
-                Button("予定を追加", systemImage: "plus") { showNewEvent = true }
+                Button("予定を追加", systemImage: "plus") { openNewEvent(at: nil) }
                     .labelStyle(.iconOnly)
                 Link(destination: LIFECOREPanel.calendar.url) {
                     Label("Webカレンダー", systemImage: "safari").labelStyle(.iconOnly)
@@ -161,21 +167,25 @@ struct DayCalendar: View {
                 case .day:
                     DayTimeline(day: day, items: events, openEvent: inspect,
                                 dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
-                                previewDrag: previewDrag, finishDrag: finishDrag)
+                                previewDrag: previewDrag, finishDrag: finishDrag, zoom: visibleZoom, addAt: { openNewEvent(at: $0) })
                         .id(day)
-                        .scrollDisabled(dragPosition != nil)
+                        .scrollDisabled(dragPosition != nil || pinch != 1)
+                        .simultaneousGesture(timelinePinch)
+                        .simultaneousGesture(periodSwipe)
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
                                  items: calendarEvents,
                                  openDay: { day = $0; display = .day },
                                  openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
-                                 previewDrag: previewDrag, finishDrag: finishDrag)
+                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: visibleZoom, addAt: { openNewEvent(at: $0) })
                         .id(period.start)
-                        .scrollDisabled(dragPosition != nil)
+                        .scrollDisabled(dragPosition != nil || pinch != 1)
+                        .simultaneousGesture(timelinePinch)
+                        .simultaneousGesture(periodSwipe)
                         .frame(maxHeight: .infinity)
                 case .month:
-                    monthCalendar
+                    monthCalendar.simultaneousGesture(periodSwipe)
                 }
                 if usesInspector, let inspectedEvent {
                     Divider()
@@ -269,7 +279,7 @@ struct DayCalendar: View {
         .sheet(isPresented: $showWorkActuals) { CalendarWorkActuals(day: day) }
         .sheet(isPresented: $showNewEvent) {
             NavigationStack {
-                NewCalendarEvent(day: day, items: calendarEvents) { date in
+                NewCalendarEvent(day: day, proposedStart: proposedEventStart, items: calendarEvents) { date in
                     showNewEvent = false
                     refreshAfterSave(date)
                 }
@@ -763,16 +773,79 @@ struct DayCalendar: View {
         }
     }
 
+    private func openNewEvent(at start: Date?) {
+        proposedEventStart = start
+        showNewEvent = true
+    }
+
+    private var timelinePinch: some Gesture {
+        MagnifyGesture()
+            .updating($pinch) { value, scale, _ in scale = value.magnification }
+            .onEnded { value in timelineZoom = min(3, max(0.7, timelineZoom * value.magnification)) }
+    }
+
+    private var periodSwipe: some Gesture {
+        DragGesture(minimumDistance: 40)
+            .onEnded { value in
+                let x = value.translation.width
+                let y = value.translation.height
+                guard dragPosition == nil, pinch == 1, abs(x) >= 65, abs(x) > abs(y) * 1.6 else { return }
+                let component: Calendar.Component = display == .month ? .month : display == .week ? .weekOfYear : .day
+                if let next = mondayCalendar.date(byAdding: component, value: x < 0 ? 1 : -1, to: day) {
+                    day = next
+                }
+            }
+    }
+
     private var monthCalendar: some View {
-        List {
-            DatePicker("日付", selection: Binding(
-                get: { day },
-                set: { day = JapanTime.calendar.startOfDay(for: $0) }
-            ), displayedComponents: .date)
-            .datePickerStyle(.graphical)
-            .labelsHidden()
-            .frame(maxWidth: 480)
-            .frame(maxWidth: .infinity)
+        let calendar = mondayCalendar
+        let month = calendar.dateInterval(of: .month, for: day)!
+        let leading = (calendar.component(.weekday, from: month.start) + 5) % 7
+        let count = calendar.range(of: .day, in: .month, for: day)?.count ?? 0
+        return List {
+            Section {
+                HStack {
+                    Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }
+                        .buttonStyle(.borderless).accessibilityLabel("前の月")
+                    Spacer()
+                    Text(day.formatted(.dateTime.year().month().locale(Locale(identifier: "ja_JP")))).font(.headline)
+                    Spacer()
+                    Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
+                        .buttonStyle(.borderless).accessibilityLabel("次の月")
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 2) {
+                    ForEach(Array("月火水木金土日".enumerated()), id: \.offset) { entry in
+                        Text(String(entry.element)).font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(0..<((leading + count + 6) / 7 * 7), id: \.self) { index in
+                        if index >= leading, index < leading + count,
+                           let date = calendar.date(byAdding: .day, value: index - leading, to: month.start) {
+                            let items = ScheduleItem.today(calendarEvents, on: date)
+                            Button { day = date } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(String(index - leading + 1)).font(.caption.weight(.semibold))
+                                    ForEach(items.prefix(2)) { item in
+                                        Text(item.title).font(.caption2).lineLimit(1)
+                                            .foregroundStyle(eventColor(item))
+                                    }
+                                    if items.count > 2 { Text("+\(items.count - 2)").font(.caption2) }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 58, alignment: .topLeading)
+                                .padding(3)
+                                .background(calendar.isDate(date, inSameDayAs: day) ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.06))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(JapanTime.date(date) + "、予定\(items.count)件")
+                            .onLongPressGesture { openNewEvent(at: date.addingTimeInterval(9 * 3600)) }
+                            .accessibilityAction(named: Text("予定を追加")) {
+                                openNewEvent(at: date.addingTimeInterval(9 * 3600))
+                            }
+                        } else {
+                            Color.clear.frame(height: 58)
+                        }
+                    }
+                }
+            }
             Section(JapanTime.date(day)) {
                 if events.isEmpty && !loading && googleError == nil && localError == nil && plannerError == nil {
                     Text("予定はありません").foregroundStyle(.secondary)
@@ -795,6 +868,10 @@ struct DayCalendar: View {
             }
         }
         .listStyle(.insetGrouped)
+    }
+
+    private func shiftMonth(_ offset: Int) {
+        if let next = mondayCalendar.date(byAdding: .month, value: offset, to: day) { day = next }
     }
 
     private func load(_ interval: DateInterval, reset: Bool) async {
@@ -1228,7 +1305,21 @@ private struct CalendarPlacementPreview: View {
 
 private struct NewCalendarEvent: View {
     @Environment(\.dismiss) private var dismiss
+    private enum Kind: String, CaseIterable {
+        case event = "予定"
+        case meeting = "ミーティング"
+        case call = "通話"
+    }
+
     @State private var title = ""
+    @State private var kind: Kind = .event
+    @State private var addTask = true
+    @State private var taskRequestID = UUID()
+    @State private var createdTaskID: Int?
+    @State private var submittedTask: ServerTasks.Draft?
+    @State private var projects: [ServerTasks.Taxonomy.Project] = []
+    @State private var projectID: String?
+    @State private var projectError = false
     @State private var start: Date
     @State private var end: Date
     @State private var saving = false
@@ -1238,17 +1329,35 @@ private struct NewCalendarEvent: View {
     @State private var previewFailed = false
     let didSave: (Date) -> Void
 
-    init(day: Date, items: [ScheduleItem], didSave: @escaping (Date) -> Void) {
-        let start = JapanTime.calendar.startOfDay(for: day).addingTimeInterval(9 * 3600)
+    init(day: Date, proposedStart: Date?, items: [ScheduleItem], didSave: @escaping (Date) -> Void) {
+        let start = proposedStart ?? JapanTime.calendar.startOfDay(for: day).addingTimeInterval(9 * 3600)
         _start = State(initialValue: start)
-        _end = State(initialValue: start.addingTimeInterval(3600))
+        _end = State(initialValue: start.addingTimeInterval(proposedStart == nil ? 3600 : 1800))
         _previewItems = State(initialValue: items)
         self.didSave = didSave
     }
 
     var body: some View {
         Form {
-            TextField("予定名", text: $title)
+            Section {
+                TextField("予定名", text: $title)
+                Picker("種類", selection: $kind) {
+                    ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                Toggle("タスクにも追加", isOn: $addTask)
+                if addTask {
+                    Picker("プロジェクト", selection: $projectID) {
+                        Text("未設定").tag(nil as String?)
+                        ForEach(projects) { project in
+                            Text(project.title + "（" + project.businessName + "）").tag(Optional(project.id))
+                        }
+                    }
+                    if projectError {
+                        Button("プロジェクトを再取得") { Task { await loadProjects() } }
+                    }
+                }
+            }
+            .disabled(saving || submittedTask != nil)
             DatePicker("開始", selection: Binding(get: { start }, set: { date in
                 end = date.addingTimeInterval(max(60, end.timeIntervalSince(start)))
                 start = date
@@ -1262,6 +1371,7 @@ private struct NewCalendarEvent: View {
         .navigationTitle("予定を追加")
         .environment(\.timeZone, JapanTime.zone)
         .interactiveDismissDisabled(saving)
+        .task { await loadProjects() }
         .task(id: JapanTime.calendar.startOfDay(for: start)) {
             guard let range = JapanTime.calendar.dateInterval(of: .day, for: start) else { return }
             previewFailed = false
@@ -1280,9 +1390,18 @@ private struct NewCalendarEvent: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() }.disabled(saving) }
             ToolbarItem(placement: .confirmationAction) {
-                Button(saving ? "保存中" : "保存") { Task { await save() } }
+                Button(saving ? "保存中" : submittedTask != nil && error != nil ? "再試行" : "保存") { Task { await save() } }
                     .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || end <= start)
             }
+        }
+    }
+
+    private func loadProjects() async {
+        do {
+            projects = try await ServerTasks.taxonomy().projects
+            projectError = false
+        } catch {
+            if !Task.isCancelled { projectError = true }
         }
     }
 
@@ -1292,11 +1411,43 @@ private struct NewCalendarEvent: View {
         defer { saving = false }
         error = nil
         do {
-            try await CalendarConnection.create(title: title, start: start, end: end, id: creationID)
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let eventTitle = kind == .event ? trimmed : kind.rawValue + "｜" + trimmed
+            if addTask {
+                var task = TaskItem(id: taskRequestID, title: eventTitle)
+                task.projectID = projectID
+                task.project = projects.first(where: { $0.id == projectID })?.title
+                let draft = submittedTask ?? ServerTasks.Draft(task)
+                _ = try TaskPlanning.ScheduleUpdate(revision: 0, start: start, end: end)
+                submittedTask = draft
+                let id: Int
+                if let createdTaskID {
+                    id = createdTaskID
+                } else {
+                    id = try await ServerTasks.create(draft)
+                    createdTaskID = id
+                }
+                let detail = try await TaskPlanning.detail(id)
+                if detail.canSchedule {
+                    let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: start, end: end)
+                    try await TaskPlanning.schedule(id, update: update)
+                } else if detail.scheduleMode != "timed"
+                            || !Self.sameMinute(detail.scheduleAt, start)
+                            || !Self.sameMinute(detail.scheduleEndAt, end) {
+                    throw TaskPlanning.PlanningFailure.taskUpdated
+                }
+            } else {
+                try await CalendarConnection.create(title: eventTitle, start: start, end: end, id: creationID)
+            }
             didSave(start)
         } catch {
-            self.error = error.localizedDescription
+            let prefix = createdTaskID == nil ? "" : "タスクは作成済みです。予定の保存を確認できませんでした。"
+            self.error = prefix + error.localizedDescription
         }
+    }
+    private static func sameMinute(_ value: String?, _ date: Date) -> Bool {
+        guard let saved = CalendarConnection.Boundary(date: nil, dateTime: value).parsed() else { return false }
+        return JapanTime.calendar.isDate(saved, equalTo: date, toGranularity: .minute)
     }
 }
 

@@ -63,8 +63,11 @@ struct DayTimeline: View {
     let updateDropSurface: (CalendarDropSurface) -> Void
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
+    let zoom: CGFloat
+    let addAt: (Date) -> Void
 
-    @ScaledMetric(relativeTo: .caption) private var hourHeight: CGFloat = 60
+    @ScaledMetric(relativeTo: .caption) private var baseHourHeight: CGFloat = 60
+    private var hourHeight: CGFloat { baseHourHeight * zoom }
     @ScaledMetric(relativeTo: .caption) private var gutter: CGFloat = 55
 
     var body: some View {
@@ -122,6 +125,13 @@ struct DayTimeline: View {
                 }
             }
             .frame(width: width - 8, alignment: .leading)
+            .background {
+                CalendarEmptySlot { point in
+                    guard point.x >= gutter + 8,
+                          let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight) else { return }
+                    addAt(date)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 let usableWidth = max(1, width - gutter - 20)
                 ZStack(alignment: .topLeading) {
@@ -289,5 +299,23 @@ struct CalendarDropSurface {
         let column = Int((local.x - gutter) / columnWidth)
         guard days.indices.contains(column) else { return nil }
         return CalendarWorkDrag.date(day: days[column], y: local.y, hourHeight: hourHeight)
+    }
+}
+
+struct CalendarEmptySlot: View {
+    let add: (CGPoint) -> Void
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(
+                LongPressGesture(minimumDuration: 0.45)
+                    .sequenced(before: DragGesture(minimumDistance: 0))
+                    .onEnded { value in
+                        guard case .second(true, let drag?) = value,
+                              abs(drag.translation.width) < 12, abs(drag.translation.height) < 12 else { return }
+                        add(drag.startLocation)
+                    }
+            )
     }
 }

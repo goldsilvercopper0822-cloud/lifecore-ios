@@ -86,13 +86,7 @@ struct LIFECOREApp: App {
                             Text(utilityPage == .goals ? "目標リスト" : utilityPage == .notes ? "即時メモ" : mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
                             Spacer()
                         } else {
-                            Picker("LIFECORE内の画面を切り替える", selection: $tab) {
-                                ForEach(Tab.allCases, id: \.self) { section in
-                                    Text(section.title).tag(section)
-                                }
-                            }
-                            .accessibilityIdentifier("lifecore-section-picker")
-                            .modifier(TopPickerStyle(maxWidth: 360))
+                            Spacer()
                         }
                     }
                     .background(.bar)
@@ -130,6 +124,10 @@ struct LIFECOREApp: App {
                     dockButton("タスク", icon: "checklist", selected: service == .main && tab == .tasks && mainWeb == nil && utilityPage == nil) {
                         service = .main
                         openSection(.tasks)
+                    }
+                    dockButton("カレンダー", icon: "calendar", selected: service == .main && tab == .today && mainWeb == nil && utilityPage == nil) {
+                        service = .main
+                        openSection(.calendar)
                     }
                     dockButton("動画", icon: "play.rectangle.fill", selected: service == .business && destinations[.business]?.url == LIFECOREService.businessWork) {
                         service = .business
@@ -492,21 +490,6 @@ struct LIFECOREApp: App {
 }
 
 
-
-private struct TopPickerStyle: ViewModifier {
-    let maxWidth: CGFloat
-
-    func body(content: Content) -> some View {
-        content
-            .pickerStyle(.segmented)
-            .frame(maxWidth: maxWidth)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity)
-            .background(.bar)
-            .overlay(alignment: .bottom) { Divider() }
-    }
-}
 
 private struct QuickNotesScreen: View {
     @Environment(\.scenePhase) private var scenePhase

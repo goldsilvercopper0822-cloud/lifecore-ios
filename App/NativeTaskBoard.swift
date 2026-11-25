@@ -163,18 +163,23 @@ struct NativeTaskBoard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .buttonStyle(.plain)
-            .modifier(BoardCardDrag(task: task))
             if task.workRevision != nil {
-                Button("状態を変更", systemImage: "arrow.triangle.2.circlepath") {
+                Button {
                     proposedState = nil
                     editing = task
-                }.disabled(moving)
-                    .font(.caption)
-                    .buttonStyle(.bordered)
+                } label: {
+                    Label(task.stateLabel, systemImage: "chevron.down")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .disabled(moving)
+                .accessibilityHint("状態を選択")
             }
         }
         .padding(10)
         .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .modifier(BoardCardDrag(task: task))
         .accessibilityIdentifier("board-task-\(task.id)")
     }
 }
@@ -184,7 +189,15 @@ private struct BoardCardDrag: ViewModifier {
 
     func body(content: Content) -> some View {
         if task.workRevision != nil {
-            content.draggable("lifecore-board:\(task.id)")
+            content.draggable("lifecore-board:\(task.id)") {
+                Label(task.title, systemImage: "rectangle.stack")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                    .padding(12)
+                    .frame(width: 208, alignment: .leading)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 2) }
+            }
         } else {
             content
         }
