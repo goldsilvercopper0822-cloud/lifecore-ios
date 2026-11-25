@@ -47,7 +47,7 @@ struct LIFECOREApp: App {
     @State private var openNotificationSettingsAfterMenu = false
     @State private var availableWidth: CGFloat = 0
     private enum UtilityPage {
-        case goals, notes, gantt
+        case goals, notes, gantt, projects
     }
 
     @State private var utilityPage: UtilityPage?
@@ -84,7 +84,7 @@ struct LIFECOREApp: App {
                             }
                             .accessibilityIdentifier("main-web-back")
                             Spacer()
-                            Text(utilityPage == .goals ? "目標リスト" : utilityPage == .notes ? "即時メモ" : utilityPage == .gantt ? "ガントチャート" : mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
+                            Text(utilityPage == .goals ? "目標リスト" : utilityPage == .notes ? "即時メモ" : utilityPage == .gantt ? "ガントチャート" : utilityPage == .projects ? "プロジェクト" : mainWebPage?.title ?? "LIFECORE Web版").font(.headline).lineLimit(1)
                             Spacer()
                         } else {
                             Spacer()
@@ -276,6 +276,12 @@ struct LIFECOREApp: App {
                             case .goals: GoalReportsScreen()
                             case .notes: QuickNotesScreen()
                             case .gantt: NavigationStack { NativeGanttScreen() }
+                            case .projects: NavigationStack {
+                                NativeProjectsScreen {
+                                    utilityPage = nil
+                                    service = .business
+                                }
+                            }
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -376,6 +382,7 @@ struct LIFECOREApp: App {
         MainAppMenu(items: [
             .init(title: "タスクを追加", icon: "plus.circle", selected: false, action: openTaskCreation),
             .init(title: "目標リスト", icon: "target", selected: utilityPage == .goals) { openUtility(.goals) },
+            .init(title: "プロジェクト", icon: "folder", selected: utilityPage == .projects) { openUtility(.projects) },
             .init(title: "即時メモ", icon: "note.text", selected: utilityPage == .notes) { openUtility(.notes) }
         ] + Tab.allCases.map { section in
             .init(title: section.title, icon: section.icon, selected: section == tab && mainWeb == nil && utilityPage == nil) {

@@ -128,6 +128,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
             installMainSidebarAppearance(in: configuration)
             installTaskViewSelection(in: configuration)
             installChecksSelection(in: configuration)
+            installBulkRead(in: configuration)
         }
         let browser = WKWebView(frame: .zero, configuration: configuration)
         updateVisibility(of: browser)
@@ -217,6 +218,80 @@ private struct LIFECOREWebView: UIViewRepresentable {
                 observer.observe(document.documentElement, { childList: true, subtree: true });
                 open();
                 window.setTimeout(() => observer.disconnect(), 15000);
+            })();
+            """,
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient
+        ))
+    }
+
+    private func installBulkRead(in configuration: WKWebViewConfiguration) {
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+            (() => {
+                if (location.hostname !== "\(LIFECOREWebAddress.host)" || location.pathname !== "/messages") return;
+                const header = document.querySelector(".app-header-v3");
+                if (!header || document.getElementById("lifecore-bulk-read")) return;
+                const button = document.createElement("button");
+                button.id = "lifecore-bulk-read";
+                button.type = "button";
+                button.textContent = "すべて既読";
+                const status = document.createElement("span");
+                status.setAttribute("role", "status");
+                header.append(button, status);
+                const get = async (path, options = {}) => {
+                    const response = await fetch("/api/messages/" + path, {cache: "no-store", ...options});
+                    if (!response.ok) throw new Error(String(response.status));
+                    return response.json();
+                };
+                button.onclick = async () => {
+                    button.disabled = true;
+                    status.textContent = "既読にしています…";
+                    let done = 0;
+                    let failed = 0;
+                    try {
+                        const list = await get("chats");
+                        const unread = list.items.filter(chat => chat.unread_count > 0
+                            && /^[a-f0-9]{64}$/.test(chat.chat_key));
+                        for (const chat of unread) {
+                            const path = "chats/" + chat.chat_key;
+                            try {
+                                const {unread_snapshot: snapshot} = await get(path + "/messages?view_intent=true");
+                                if (snapshot) {
+                                    const receipt = await get(path + "/read-view", {
+                                        method: "POST",
+                                        headers: {"Content-Type": "application/json"},
+                                        body: JSON.stringify({snapshot})
+                                    });
+                                    if (receipt.unread_count > 0) { failed++; continue; }
+                                } else {
+                                    failed++;
+                                    continue;
+                                }
+                                done++;
+                            } catch {
+                                failed++;
+                            }
+                        }
+                        const latest = await get("chats");
+                        const remaining = latest.items.filter(chat => chat.unread_count > 0).length;
+                        if (!failed && !remaining && !latest.truncated) {
+                            sessionStorage.setItem("lifecore.bulk-read.status", done + "件のトークを既読にしました");
+                            location.reload();
+                            return;
+                        }
+                        status.textContent = done + "件を既読にしました。未確認 " + Math.max(failed, remaining)
+                            + "件" + (latest.truncated ? "（取得範囲外のトークあり）" : "");
+                    } catch {
+                        status.textContent = "完了を確認できませんでした。確認済み " + done + "件";
+                    } finally {
+                        button.disabled = false;
+                    }
+                };
+                const result = sessionStorage.getItem("lifecore.bulk-read.status");
+                if (result) {
+                    status.textContent = result;
+                    sessionStorage.removeItem("lifecore.bulk-read.status");
+                }
             })();
             """,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient

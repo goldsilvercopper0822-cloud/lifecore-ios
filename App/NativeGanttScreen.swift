@@ -48,6 +48,11 @@ struct NativeGanttScreen: View {
     @State private var editing: ServerTask?
     @State private var request = UUID()
 
+    init(initialProjectID: String? = nil, projectTitle: String = "") {
+        _project = State(initialValue: initialProjectID.map { "id:" + $0 } ?? "")
+        _projectTitle = State(initialValue: projectTitle)
+    }
+
     private let dayCount = 14
     private let cell: CGFloat = 37
     private let rowHeight: CGFloat = 48

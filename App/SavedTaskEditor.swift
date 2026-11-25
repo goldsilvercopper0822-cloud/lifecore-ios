@@ -77,6 +77,7 @@ struct SavedTaskEditor: View {
                 if !original.project.isEmpty { LabeledContent("案件", value: original.project) }
             }
         }
+        TaskTagsSection(task: task)
         if snapshot?.task.approved == true && snapshot?.restoreValidationOnly != true && !task.completed {
             TaskAttentionSettings(taskID: task.id).id(task.id)
         }
