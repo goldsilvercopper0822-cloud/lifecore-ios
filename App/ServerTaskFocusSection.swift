@@ -18,9 +18,15 @@ struct ServerTaskFocusSection: View {
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
                         FocusReadout(title: task.title, elapsed: 0)
-                        Button("着手する", systemImage: "play.fill") {
+                        Button {
                             busy = true
                             Task { await start() }
+                        } label: {
+                            HStack(alignment: .center, spacing: 7) {
+                                Image(systemName: "play.fill")
+                                Text("着手する")
+                            }
+                            .frame(minHeight: 28)
                         }
                         .buttonStyle(.borderedProminent)
                         .disabled(busy)

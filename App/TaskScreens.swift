@@ -542,8 +542,14 @@ struct TaskDetail: View {
                     if task.phase != .completed {
                         Section {
                             if task.phase == .open {
-                                Button("着手する", systemImage: "play.fill") {
+                                Button {
                                     model.applyTaskCommand(.start, id: task.id)
+                                } label: {
+                                    HStack(alignment: .center, spacing: 7) {
+                                        Image(systemName: "play.fill")
+                                        Text("着手する")
+                                    }
+                                    .frame(minHeight: 28)
                                 }
                             }
                             Button("完了にする", systemImage: "checkmark.circle") {

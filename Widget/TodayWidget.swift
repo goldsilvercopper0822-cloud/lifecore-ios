@@ -35,7 +35,7 @@ struct TodayWidgetView: View {
     @Environment(\.widgetFamily) private var family
 
     var body: some View {
-        let limit = family == .systemSmall ? 2 : 3
+        let limit = family == .systemLarge ? 8 : family == .systemSmall ? 2 : 3
         VStack(alignment: .leading, spacing: 7) {
             Label("今日の予定", systemImage: "calendar")
                 .font(.subheadline.weight(.semibold))
@@ -80,7 +80,7 @@ struct TodayWidget: Widget {
         }
         .configurationDisplayName("今日の予定")
         .description("LIFECOREで取得した今日の予定を日本時間で表示します。")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 

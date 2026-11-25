@@ -126,7 +126,7 @@ private struct LIFECOREWebView: UIViewRepresentable {
         if service == .main {
             installMainNavigation(in: configuration, coordinator: context.coordinator)
             installMainSidebarAppearance(in: configuration)
-            if panel == .board { installBoardSelection(in: configuration) }
+            installTaskViewSelection(in: configuration)
         }
         let browser = WKWebView(frame: .zero, configuration: configuration)
         updateVisibility(of: browser)
@@ -177,21 +177,24 @@ private struct LIFECOREWebView: UIViewRepresentable {
         ))
     }
 
-    private func installBoardSelection(in configuration: WKWebViewConfiguration) {
+    private func installTaskViewSelection(in configuration: WKWebViewConfiguration) {
         configuration.userContentController.addUserScript(WKUserScript(
             source: """
             (() => {
                 const { hostname, pathname, hash } = window.location;
                 if (hostname !== "\(LIFECOREWebAddress.host)" || pathname !== "/static/lifecore-main30.html" || hash !== "#tasks") return;
-                const selectBoard = () => {
-                    const tab = document.getElementById("tv-tab-board");
+                const requested = new URLSearchParams(window.location.search).get("lifecore_view");
+                const view = requested === "gantt" ? "gantt" : "\((panel == .board) ? "board" : "")";
+                if (!view) return;
+                const selectTaskView = () => {
+                    const tab = document.getElementById("tv-tab-" + view);
                     if (!tab || tab.disabled) return;
                     observer.disconnect();
                     if (tab.getAttribute("aria-selected") !== "true") tab.click();
                 };
-                const observer = new MutationObserver(selectBoard);
+                const observer = new MutationObserver(selectTaskView);
                 observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
-                selectBoard();
+                selectTaskView();
             })();
             """,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient

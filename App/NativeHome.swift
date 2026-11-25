@@ -297,6 +297,7 @@ struct NativeHome: View {
             if let actionError { Section { Text(actionError).foregroundStyle(.red) } }
         }
         .listStyle(.insetGrouped)
+        .listSectionSpacing(.custom(24))
     }
 
     private var scheduleSection: some View {

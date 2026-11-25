@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum MainWebPage: String, CaseIterable {
-    case input, review, people, messages, reports, settings, taskManagement, home
+    case input, review, people, messages, reports, settings, taskManagement, gantt, home
 
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum MainWebPage: String, CaseIterable {
         case .reports: return "作業レポート"
         case .settings: return "設定・入力元"
         case .taskManagement: return "タスク管理"
+        case .gantt: return "ガントチャート"
         case .home: return "LIFECORE Web版"
         }
     }
@@ -25,6 +26,7 @@ enum MainWebPage: String, CaseIterable {
         case .reports: return "chart.bar"
         case .settings: return "gearshape"
         case .taskManagement: return "list.bullet.rectangle"
+        case .gantt: return "chart.bar.xaxis"
         case .home: return "safari"
         }
     }
@@ -33,6 +35,10 @@ enum MainWebPage: String, CaseIterable {
         switch self {
         case .messages: return LIFECOREWebAddress.home.appendingPathComponent("messages")
         case .taskManagement: return LIFECOREWebAddress.tasks
+        case .gantt:
+            var address = URLComponents(url: LIFECOREWebAddress.tasks, resolvingAgainstBaseURL: false)!
+            address.queryItems = (address.queryItems ?? []) + [URLQueryItem(name: "lifecore_view", value: "gantt")]
+            return address.url!
         case .home: return LIFECOREWebAddress.home
         default:
             var address = URLComponents(url: LIFECOREWebAddress.tasks, resolvingAgainstBaseURL: false)!
@@ -53,6 +59,7 @@ struct MainAppMenu: View {
 
     let items: [Item]
     let selectedWeb: MainWebPage?
+    let unreadMessagePeople: Int?
     let openWeb: (MainWebPage) -> Void
 
     var body: some View {
@@ -73,7 +80,13 @@ struct MainAppMenu: View {
             Section("Web版の機能") {
                 ForEach(MainWebPage.allCases, id: \.self) { page in
                     Button { openWeb(page) } label: {
-                        Label(page.title, systemImage: page.icon)
+                        HStack {
+                            Label(page.title, systemImage: page.icon)
+                            if page == .messages, let unreadMessagePeople, unreadMessagePeople > 0 {
+                                Spacer()
+                                MessageUnreadBadge(count: unreadMessagePeople)
+                            }
+                        }
                     }
                     .accessibilityIdentifier("main-web-\(page.rawValue)")
                     .listRowBackground(selectedWeb == page ? Color.accentColor.opacity(0.12) : nil)
@@ -82,5 +95,19 @@ struct MainAppMenu: View {
             }
         }
         .listStyle(.sidebar)
+    }
+}
+
+struct MessageUnreadBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(count > 99 ? "99+" : String(count))
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .padding(.horizontal, 5)
+            .frame(minWidth: 18, minHeight: 18)
+            .foregroundStyle(.white)
+            .background(.red, in: Capsule())
+            .accessibilityLabel("未読の相手 \(count)件")
     }
 }

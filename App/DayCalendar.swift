@@ -123,7 +123,10 @@ struct DayCalendar: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            Button("実績を表示", systemImage: "checkmark.circle") { showWorkActuals = true }
+            Button(showWorkActuals ? "実績を閉じる" : "実績を表示", systemImage: "checkmark.circle") {
+                showWorkActuals.toggle()
+                if showWorkActuals { inspectedEvent = nil }
+            }
                 .font(.subheadline)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.horizontal, 16)
@@ -187,7 +190,11 @@ struct DayCalendar: View {
                 case .month:
                     monthCalendar.simultaneousGesture(periodSwipe)
                 }
-                if usesInspector, let inspectedEvent {
+                if showWorkActuals {
+                    Divider()
+                    CalendarWorkActuals(day: day) { showWorkActuals = false }
+                        .frame(width: min(320, max(132, contentWidth * 0.4)))
+                } else if usesInspector, let inspectedEvent {
                     Divider()
                     NavigationStack {
                         eventDetail(inspectedEvent, close: { self.inspectedEvent = nil }).id(inspectedEvent.id)
@@ -276,7 +283,6 @@ struct DayCalendar: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showWorkActuals) { CalendarWorkActuals(day: day) }
         .sheet(isPresented: $showNewEvent) {
             NavigationStack {
                 NewCalendarEvent(day: day, proposedStart: proposedEventStart, items: calendarEvents) { date in
@@ -322,6 +328,7 @@ struct DayCalendar: View {
     }
 
     private func inspect(_ event: ScheduleItem) {
+        showWorkActuals = false
         if usesInspector { inspectedEvent = event }
         else { displayedEvent = event }
     }
@@ -1464,17 +1471,15 @@ private struct CalendarWorkActuals: View {
         let seconds: Double
     }
 
-    @Environment(\.dismiss) private var dismiss
-    @State private var day: Date
+    let day: Date
+    let close: () -> Void
     @State private var records: [Work]?
     @State private var error: String?
-
-    init(day: Date) { _day = State(initialValue: day) }
 
     var body: some View {
         NavigationStack {
             List {
-                DatePicker("日付", selection: $day, displayedComponents: .date)
+                Text(JapanTime.date(day)).font(.subheadline.weight(.semibold))
                 Section("確定した作業実績") {
                     if let error {
                         Text(error).foregroundStyle(.secondary)
@@ -1498,9 +1503,12 @@ private struct CalendarWorkActuals: View {
                 }
             }
             .navigationTitle("作業実績")
+            .navigationBarTitleDisplayMode(.inline)
             .environment(\.timeZone, JapanTime.zone)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("実績を閉じる", systemImage: "xmark", action: close).labelStyle(.iconOnly)
+                }
             }
             .task(id: TaskPlanning.dayString(day)) { await load() }
             .refreshable { await load() }

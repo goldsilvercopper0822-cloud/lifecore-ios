@@ -53,6 +53,7 @@ struct LIFECOREApp: App {
     @State private var utilityPage: UtilityPage?
     @State private var mainWeb: LIFECOREWebDestination?
     @State private var mainWebPage: MainWebPage?
+    @State private var unreadMessagePeople: Int?
     @State private var requestedTask: ServerTask?
     @State private var requestedNewTask = false
     @State private var loadingTaskID: Int?
@@ -88,6 +89,19 @@ struct LIFECOREApp: App {
                         } else {
                             Spacer()
                         }
+                        Button { openWebPage(.messages) } label: {
+                            Image(systemName: "bubble.left")
+                                .frame(width: 44, height: 44)
+                                .overlay(alignment: .topTrailing) {
+                                    if let unreadMessagePeople, unreadMessagePeople > 0 {
+                                        MessageUnreadBadge(count: unreadMessagePeople)
+                                            .padding(.top, 2)
+                                    }
+                                }
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(unreadMessagePeople.map { "メッセージ、未読の相手 \($0)件" } ?? "メッセージ")
+                        .padding(.trailing, 6)
                     }
                     .background(.bar)
                 }
@@ -202,6 +216,16 @@ struct LIFECOREApp: App {
                 } else if key.hasPrefix("device-"), let id = UUID(uuidString: String(key.dropFirst(7))) {
                     open(.task(id))
                 }
+            }
+            .task(id: scenePhase == .active && service == .main) {
+                guard scenePhase == .active, service == .main else { return }
+                while !Task.isCancelled {
+                    await refreshMessageUnread()
+                    try? await Task.sleep(for: .seconds(30))
+                }
+            }
+            .task(id: mainWeb?.id) {
+                if scenePhase == .active, service == .main { await refreshMessageUnread() }
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
@@ -363,7 +387,7 @@ struct LIFECOREApp: App {
                     showNotificationSettings = true
                 }
             }
-        ], selectedWeb: mainWeb == nil ? nil : mainWebPage, openWeb: openWebPage)
+        ], selectedWeb: mainWeb == nil ? nil : mainWebPage, unreadMessagePeople: unreadMessagePeople, openWeb: openWebPage)
     }
 
     private func webScreen(_ entry: LIFECOREService) -> some View {
@@ -384,6 +408,13 @@ struct LIFECOREApp: App {
         utilityPage = nil
         destinations[entry] = LIFECOREWebDestination(url: url)
         service = entry
+    }
+
+    private func refreshMessageUnread() async {
+        struct Unread: Decodable { let peopleCount: Int }
+        if let unread: Unread = try? await ServerTasks.send(path: "/api/messages/unread"), !Task.isCancelled {
+            unreadMessagePeople = unread.peopleCount
+        }
     }
 
     private func openWebPage(_ page: MainWebPage) {
