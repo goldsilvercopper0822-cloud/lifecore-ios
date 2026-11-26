@@ -1,17 +1,20 @@
 import SwiftUI
 
 struct GoalReportsScreen: View {
-    struct Goal: Codable, Identifiable {
+    @Environment(\.scenePhase) private var scenePhase
+
+    struct Goal: Codable, Identifiable, Equatable {
         var id = UUID()
         var title: String
         var sourceID: String?
         var criteria: String?
+        var editedAt: Date?
         var reports: [Report] = []
 
         var recordedToday: Bool { reports.contains { $0.day == TaskPlanning.dayString(.now) } }
     }
 
-    struct Report: Codable, Identifiable {
+    struct Report: Codable, Identifiable, Equatable {
         var id = UUID()
         var day: String
         var isPlan: Bool
@@ -38,6 +41,10 @@ struct GoalReportsScreen: View {
     @State private var showRegistered = false
     @State private var registered: [RegisteredGoal]?
     @State private var connectionError = false
+    @State private var syncNotice: String?
+    private let cloud = NSUbiquitousKeyValueStore.default
+    private static let cloudKey = "goal-reports-v1"
+    private static let identityKey = "goal-reports-icloud-identity"
 
     var body: some View {
         GeometryReader { geometry in
@@ -80,6 +87,18 @@ struct GoalReportsScreen: View {
         }
         .sheet(isPresented: $showRegistered) { registeredSheet }
         .task { if !loaded { load() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { synchronizeGoals() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+                                                        object: cloud)) { notification in
+            let reason = notification.userInfo?[NSUbiquitousKeyValueStoreChangeReasonKey] as? Int
+            if reason == NSUbiquitousKeyValueStoreQuotaViolationChange {
+                syncNotice = "iCloudの容量上限に達しました。目標と報告書は端末に保存されています。"
+            } else {
+                synchronizeGoals()
+            }
+        }
     }
 
     private func goalList(wide: Bool) -> some View {
@@ -110,7 +129,7 @@ struct GoalReportsScreen: View {
                 Section {
                     Button("登録済みの目標を選ぶ", systemImage: "link") { showRegistered = true }
                 } footer: {
-                    Text("このリストと報告書はこの端末に保存されます。")
+                    Text(syncNotice ?? "目標と報告書は、同じApple Accountの端末間で同期します。")
                 }
             }
         }
@@ -154,6 +173,7 @@ struct GoalReportsScreen: View {
         var updated = goals
         updated[index].title = name
         updated[index].criteria = criteria
+        updated[index].editedAt = .now
         return save(updated)
     }
 
@@ -202,7 +222,7 @@ struct GoalReportsScreen: View {
     private func add(_ name: String, criteria: String, sourceID: String? = nil) -> Bool {
         guard loaded, !name.trimmed.isEmpty, !criteria.trimmed.isEmpty,
               sourceID == nil || !goals.contains(where: { $0.sourceID == sourceID }) else { return false }
-        let goal = Goal(title: name.trimmed, sourceID: sourceID, criteria: criteria.trimmed)
+        let goal = Goal(title: name.trimmed, sourceID: sourceID, criteria: criteria.trimmed, editedAt: .now)
         guard save(goals + [goal]) else { return false }
         selectedGoalID = goal.id
         return true
@@ -216,6 +236,7 @@ struct GoalReportsScreen: View {
             }
             loaded = true
             loadError = false
+            synchronizeGoals()
         } catch {
             loadError = true
             self.error = "保存した目標を読み込めませんでした。"
@@ -226,8 +247,81 @@ struct GoalReportsScreen: View {
         do {
             try JSONEncoder().encode(updated).write(to: Self.storageURL(), options: .atomic)
             goals = updated
+            synchronizeGoals()
             return true
         } catch { return false }
+    }
+
+    private func synchronizeGoals() {
+        guard loaded, !loadError else { return }
+        guard let identity = FileManager.default.ubiquityIdentityToken else {
+            syncNotice = "iCloudに接続すると、同じApple Accountの端末間で同期できます。"
+            return
+        }
+        do {
+            let defaults = UserDefaults.standard
+            if let saved = defaults.data(forKey: Self.identityKey) {
+                let classes: [AnyClass] = [type(of: identity as NSObject), NSData.self, NSString.self, NSNumber.self]
+                let previous = try NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: saved) as? NSObject
+                guard previous?.isEqual(identity) == true else {
+                    syncNotice = "Apple Accountが変わったため、この端末の目標の同期を停止しています。"
+                    return
+                }
+            } else {
+                let archived = try NSKeyedArchiver.archivedData(withRootObject: identity, requiringSecureCoding: true)
+                defaults.set(archived, forKey: Self.identityKey)
+            }
+
+            guard cloud.synchronize() else {
+                syncNotice = "iCloud同期を利用できません。目標と報告書は端末に保存されています。"
+                return
+            }
+            let remoteData = cloud.data(forKey: Self.cloudKey)
+            let remote = try remoteData.map { try JSONDecoder().decode([Goal].self, from: $0) } ?? []
+            let merged = Self.mergeGoals(goals, remote)
+            let encoded = try JSONEncoder().encode(merged)
+            if merged != goals {
+                try encoded.write(to: Self.storageURL(), options: .atomic)
+                goals = merged
+            }
+            guard encoded.count <= 1_000_000 else {
+                syncNotice = "iCloudの容量上限を超えました。目標と報告書は端末に保存されています。"
+                return
+            }
+            // Compare decoded records so JSON key ordering cannot trigger repeat writes.
+            if !merged.isEmpty, merged != remote {
+                cloud.set(encoded, forKey: Self.cloudKey)
+            }
+            syncNotice = nil
+        } catch {
+            syncNotice = "iCloud同期を確認できませんでした。目標と報告書は端末で使えます。"
+        }
+    }
+
+    static func mergeGoals(_ local: [Goal], _ remote: [Goal]) -> [Goal] {
+        var result: [UUID: Goal] = [:]
+        for goal in local + remote {
+            guard let previous = result[goal.id] else {
+                result[goal.id] = goal
+                continue
+            }
+            let currentDate = goal.editedAt ?? .distantPast
+            let previousDate = previous.editedAt ?? .distantPast
+            let currentFields = [goal.title, goal.criteria ?? "", goal.sourceID ?? ""]
+            let previousFields = [previous.title, previous.criteria ?? "", previous.sourceID ?? ""]
+            var merged = currentDate > previousDate ||
+                (currentDate == previousDate && previousFields.lexicographicallyPrecedes(currentFields))
+                ? goal : previous
+            var seen = Set<UUID>()
+            merged.reports = (previous.reports + goal.reports).filter { seen.insert($0.id).inserted }
+                .sorted { $0.day == $1.day ? $0.id.uuidString < $1.id.uuidString : $0.day > $1.day }
+            result[goal.id] = merged
+        }
+        return result.values.sorted {
+            let first = $0.editedAt ?? .distantPast
+            let second = $1.editedAt ?? .distantPast
+            return first == second ? $0.id.uuidString < $1.id.uuidString : first > second
+        }
     }
 
     private static func storageURL() throws -> URL {
