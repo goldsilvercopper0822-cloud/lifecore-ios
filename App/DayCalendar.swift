@@ -147,9 +147,8 @@ struct DayCalendar: View {
                 weekToolbar
             }
             Divider()
-            if googleError != nil || localError != nil || plannerError != nil {
+            if localError != nil || plannerError != nil {
                 VStack(alignment: .leading, spacing: 5) {
-                    if let googleError { Text(googleError) }
                     if let localError { Text(localError) }
                     if let plannerError { Text(plannerError) }
                     HStack {
@@ -164,6 +163,14 @@ struct DayCalendar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)
                 .background(.thinMaterial)
+            }
+            if let googleError {
+                Text("Googleカレンダー：\(googleError)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
             }
             if loading { ProgressView().frame(maxWidth: .infinity).padding(4) }
             HStack(spacing: 0) {
@@ -876,7 +883,7 @@ struct DayCalendar: View {
                 }
             }
             Section(JapanTime.date(day)) {
-                if events.isEmpty && !loading && googleError == nil && localError == nil && plannerError == nil {
+                if events.isEmpty && !loading && localError == nil && plannerError == nil {
                     Text("予定はありません").foregroundStyle(.secondary)
                 }
                 ForEach(events) { event in
@@ -957,12 +964,8 @@ struct DayCalendar: View {
         async let google = fetchGoogle(interval)
         async let local = fetchLocal(interval)
         async let planner = fetchPlanner(interval)
-        let (googleResult, localResult, plannerResult) = await (google, local, planner)
+        let (localResult, plannerResult) = await (local, planner)
         guard !Task.isCancelled, period == interval, requestID == request else { return }
-        switch googleResult {
-        case .success(let items): googleEvents = items
-        case .failure(let error): googleError = error.localizedDescription
-        }
         switch localResult {
         case .success(let feed):
             localFeed = feed
@@ -973,7 +976,14 @@ struct DayCalendar: View {
         case .success(let items): plannerEvents = items
         case .failure(let error): plannerError = error.localizedDescription
         }
+        loading = false
         Task { try? await loadSharedColors(interval) }
+        let googleResult = await google
+        guard !Task.isCancelled, period == interval, requestID == request else { return }
+        switch googleResult {
+        case .success(let items): googleEvents = items
+        case .failure(let error): googleError = error.localizedDescription
+        }
     }
 
     private func updateTaskFeed(from feed: TaskPlanning.DayFeed?) {
@@ -1340,8 +1350,17 @@ private struct NewCalendarEvent: View {
         case call = "通話"
     }
 
+    private enum Destination: String, CaseIterable {
+        case fixed = "LIFECOREの固定予定"
+        case google = "Googleカレンダー"
+    }
+
     @State private var title = ""
     @State private var kind: Kind = .event
+    @State private var destination: Destination = .fixed
+    @State private var fixedDraft: TaskPlanning.FixedEventDraft?
+    @State private var eventSaved = false
+    @State private var googlePreviewError = false
     @State private var addTask = true
     @State private var taskRequestID = UUID()
     @State private var createdTaskID: Int?
@@ -1373,6 +1392,9 @@ private struct NewCalendarEvent: View {
                 Picker("種類", selection: $kind) {
                     ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                Picker("保存先", selection: $destination) {
+                    ForEach(Destination.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
                 Toggle("タスクにも追加", isOn: $addTask)
                 if addTask {
                     Picker("プロジェクト", selection: $projectID) {
@@ -1386,14 +1408,24 @@ private struct NewCalendarEvent: View {
                     }
                 }
             }
-            .disabled(saving || submittedTask != nil)
+            .disabled(saving || fixedDraft != nil || eventSaved)
             DatePicker("開始", selection: Binding(get: { start }, set: { date in
                 end = date.addingTimeInterval(max(60, end.timeIntervalSince(start)))
                 start = date
             }))
+            .disabled(saving || fixedDraft != nil || eventSaved)
             DatePicker("終了", selection: $end)
+                .disabled(saving || fixedDraft != nil || eventSaved)
             Section("配置プレビュー") {
                 CalendarPlacementPreview(start: start, end: end, items: previewItems, unavailable: previewFailed)
+                if previewFailed && previewItems != nil {
+                    Text("一部のLIFECORE予定を取得できませんでした。取得済みの予定で重なりを確認しています。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if googlePreviewError {
+                    Text("Googleカレンダーの予定を取得できませんでした。LIFECOREの固定予定は保存できます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if let error { Text(error).foregroundStyle(.secondary) }
         }
@@ -1401,28 +1433,41 @@ private struct NewCalendarEvent: View {
         .environment(\.timeZone, JapanTime.zone)
         .interactiveDismissDisabled(saving)
         .task { await loadProjects() }
-        .task(id: JapanTime.calendar.startOfDay(for: start)) {
-            guard let range = JapanTime.calendar.dateInterval(of: .day, for: start) else { return }
-            previewFailed = false
-            previewItems = nil
-            async let google = CalendarConnection.fetchAll(in: range)
-            async let planner = TaskPlanning.plannerEvents(in: range)
-            async let local = TaskPlanning.events(in: range)
-            do {
-                let (googleItems, plannerItems, localFeed) = try await (google, planner, local)
-                let items = googleItems + plannerItems + localFeed.items.compactMap(\.item)
-                if !Task.isCancelled { previewItems = items }
-            } catch {
-                if !Task.isCancelled { previewFailed = true }
-            }
+        .task(id: previewRange) {
+            await loadPreview(in: previewRange)
         }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() }.disabled(saving) }
             ToolbarItem(placement: .confirmationAction) {
-                Button(saving ? "保存中" : submittedTask != nil && error != nil ? "再試行" : "保存") { Task { await save() } }
+                Button(saving ? "保存中" : error != nil && (eventSaved || fixedDraft != nil) ? "再試行" : "保存") { Task { await save() } }
                     .disabled(saving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || end <= start)
             }
         }
+    }
+
+    private var previewRange: DateInterval {
+        let calendar = JapanTime.calendar
+        let first = calendar.startOfDay(for: start)
+        let last = calendar.startOfDay(for: max(start, end))
+        return DateInterval(start: first, end: calendar.date(byAdding: .day, value: 1, to: last) ?? last)
+    }
+
+    private func loadPreview(in range: DateInterval) async {
+        previewFailed = false
+        googlePreviewError = false
+        previewItems = nil
+        async let google = try? CalendarConnection.fetchAll(in: range)
+        async let planner = try? TaskPlanning.plannerEvents(in: range)
+        async let local = try? TaskPlanning.events(in: range)
+        let (plannerItems, localFeed) = await (planner, local)
+        guard !Task.isCancelled, range == previewRange else { return }
+        let lifecore = (plannerItems ?? []) + (localFeed?.items.compactMap(\.item) ?? [])
+        previewFailed = plannerItems == nil || localFeed == nil
+        if plannerItems != nil || localFeed != nil { previewItems = lifecore }
+        let googleItems = await google
+        guard !Task.isCancelled, range == previewRange else { return }
+        googlePreviewError = googleItems == nil
+        if let googleItems { previewItems = lifecore + googleItems }
     }
 
     private func loadProjects() async {
@@ -1442,41 +1487,32 @@ private struct NewCalendarEvent: View {
         do {
             let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
             let eventTitle = kind == .event ? trimmed : kind.rawValue + "｜" + trimmed
-            if addTask {
+            if !eventSaved {
+                switch destination {
+                case .fixed:
+                    if fixedDraft == nil {
+                        fixedDraft = try await TaskPlanning.fixedEventDraft(title: eventTitle, start: start, end: end)
+                    }
+                    if let fixedDraft { try await TaskPlanning.createFixedEvent(fixedDraft) }
+                case .google:
+                    try await CalendarConnection.create(title: eventTitle, start: start, end: end, id: creationID)
+                }
+                eventSaved = true
+            }
+            if addTask && createdTaskID == nil {
                 var task = TaskItem(id: taskRequestID, title: eventTitle)
                 task.projectID = projectID
                 task.project = projects.first(where: { $0.id == projectID })?.title
                 let draft = submittedTask ?? ServerTasks.Draft(task)
-                _ = try TaskPlanning.ScheduleUpdate(revision: 0, start: start, end: end)
                 submittedTask = draft
-                let id: Int
-                if let createdTaskID {
-                    id = createdTaskID
-                } else {
-                    id = try await ServerTasks.create(draft)
-                    createdTaskID = id
-                }
-                let detail = try await TaskPlanning.detail(id)
-                if detail.canSchedule {
-                    let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: start, end: end)
-                    try await TaskPlanning.schedule(id, update: update)
-                } else if detail.scheduleMode != "timed"
-                            || !Self.sameMinute(detail.scheduleAt, start)
-                            || !Self.sameMinute(detail.scheduleEndAt, end) {
-                    throw TaskPlanning.PlanningFailure.taskUpdated
-                }
-            } else {
-                try await CalendarConnection.create(title: eventTitle, start: start, end: end, id: creationID)
+                createdTaskID = try await ServerTasks.create(draft)
             }
             didSave(start)
         } catch {
-            let prefix = createdTaskID == nil ? "" : "タスクは作成済みです。予定の保存を確認できませんでした。"
+            let prefix = eventSaved ? "予定は保存済みです。タスクの追加を確認できませんでした。" :
+                destination == .google ? "Googleカレンダーへの保存に失敗しました。" : ""
             self.error = prefix + error.localizedDescription
         }
-    }
-    private static func sameMinute(_ value: String?, _ date: Date) -> Bool {
-        guard let saved = CalendarConnection.Boundary(date: nil, dateTime: value).parsed() else { return false }
-        return JapanTime.calendar.isDate(saved, equalTo: date, toGranularity: .minute)
     }
 }
 

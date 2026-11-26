@@ -1,6 +1,36 @@
 import Foundation
 
 enum TaskPlanning {
+    struct FixedEventDraft: Encodable {
+        let expectedRevision: Int
+        let requestID: UUID
+        let title: String
+        let start: String
+        let end: String
+        let kind = "fixed"
+
+        enum CodingKeys: String, CodingKey {
+            case expectedRevision = "expected_revision"
+            case requestID = "request_id"
+            case title, start, end, kind
+        }
+    }
+
+    static func fixedEventDraft(title: String, start: Date, end: Date) async throws -> FixedEventDraft {
+        struct Status: Decodable { let revision: Int }
+        let status: Status = try await ServerTasks.send(path: "/api/day-planner/status")
+        let formatter = ISO8601DateFormatter()
+        return FixedEventDraft(expectedRevision: status.revision, requestID: UUID(), title: title,
+                               start: formatter.string(from: start), end: formatter.string(from: end))
+    }
+
+    static func createFixedEvent(_ draft: FixedEventDraft) async throws {
+        struct Receipt: Decodable { let blockId: String }
+        let receipt: Receipt = try await ServerTasks.send(path: "/api/day-planner/fixed", method: "POST",
+                                                          body: JSONEncoder().encode(draft))
+        guard !receipt.blockId.isEmpty else { throw ServerTasks.Failure.invalidResponse }
+    }
+
     static let defaultPlacementDuration: TimeInterval = 30 * 60
 
     struct UnscheduledTask: Decodable, Identifiable, Hashable {
