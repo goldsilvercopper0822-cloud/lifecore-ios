@@ -182,20 +182,18 @@ struct DayCalendar: View {
                 case .day:
                     DayTimeline(day: day, items: events, actuals: showWorkActuals ? actuals : nil, openEvent: inspect,
                                 dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
-                                previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) })
+                                previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) }, swipePeriod: stepPeriod)
                         .id(day)
                         .scrollDisabled(dragPosition != nil)
-                        .simultaneousGesture(periodSwipe)
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
                                  items: calendarEvents, actuals: showWorkActuals ? actuals : nil,
                                  openDay: { day = $0; display = .day },
                                  openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
-                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) })
+                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) }, swipePeriod: stepPeriod)
                         .id(period.start)
                         .scrollDisabled(dragPosition != nil)
-                        .simultaneousGesture(periodSwipe)
                         .frame(maxHeight: .infinity)
                 case .month:
                     monthCalendar.simultaneousGesture(periodSwipe)
@@ -825,12 +823,17 @@ struct DayCalendar: View {
             .onEnded { value in
                 let x = value.translation.width
                 let y = value.translation.height
-                guard dragPosition == nil, abs(x) >= 65, abs(x) > abs(y) * 1.6 else { return }
-                let component: Calendar.Component = display == .month ? .month : display == .week ? .weekOfYear : .day
-                if let next = mondayCalendar.date(byAdding: component, value: x < 0 ? 1 : -1, to: day) {
-                    day = next
-                }
+                guard abs(x) >= 65, abs(x) > abs(y) * 1.6 else { return }
+                stepPeriod(x < 0 ? 1 : -1)
             }
+    }
+
+    private func stepPeriod(_ amount: Int) {
+        guard dragPosition == nil else { return }
+        let component: Calendar.Component = display == .month ? .month : display == .week ? .weekOfYear : .day
+        if let next = mondayCalendar.date(byAdding: component, value: amount, to: day) {
+            day = next
+        }
     }
 
     private var monthCalendar: some View {

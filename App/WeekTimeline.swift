@@ -15,6 +15,7 @@ struct WeekTimeline: View {
     let finishDrag: (String, CGPoint?) -> Void
     @Binding var zoom: CGFloat
     let addAt: (Date) -> Void
+    let swipePeriod: (Int) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var baseHourHeight: CGFloat = 54
     private var hourHeight: CGFloat { baseHourHeight * zoom }
@@ -36,7 +37,7 @@ struct WeekTimeline: View {
                 ScrollViewReader { scroll in
                     ScrollView {
                         grid(columns, gutter: gutter, width: width)
-                            .background(CalendarPinchAnchor(zoom: $zoom))
+                            .background(CalendarPinchAnchor(zoom: $zoom, swipePeriod: swipePeriod))
                     }
                     .onChange(of: firstHour, initial: true) { _, hour in
                         scroll.scrollTo(hour, anchor: .top)

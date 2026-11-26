@@ -66,6 +66,7 @@ struct DayTimeline: View {
     let finishDrag: (String, CGPoint?) -> Void
     @Binding var zoom: CGFloat
     let addAt: (Date) -> Void
+    let swipePeriod: (Int) -> Void
 
     @ScaledMetric(relativeTo: .caption) private var baseHourHeight: CGFloat = 60
     private var hourHeight: CGFloat { baseHourHeight * zoom }
@@ -188,7 +189,7 @@ struct DayTimeline: View {
                 } place: { value, date in dropTask(value, date) })
                 .padding(.top, 6)
                 .padding(.trailing, 8)
-                .background(CalendarPinchAnchor(zoom: $zoom))
+                .background(CalendarPinchAnchor(zoom: $zoom, swipePeriod: swipePeriod))
             }
         }
     }

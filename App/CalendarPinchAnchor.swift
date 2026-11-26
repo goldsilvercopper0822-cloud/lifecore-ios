@@ -4,6 +4,7 @@ import UIKit
 /// Keeps the time below the initial midpoint of a pinch at the same screen position.
 struct CalendarPinchAnchor: UIViewRepresentable {
     @Binding var zoom: CGFloat
+    let swipePeriod: (Int) -> Void
 
     func makeUIView(context: Context) -> AnchorView {
         let view = AnchorView()
@@ -14,6 +15,7 @@ struct CalendarPinchAnchor: UIViewRepresentable {
     func updateUIView(_ view: AnchorView, context: Context) {
         let binding = $zoom
         view.setZoom = { binding.wrappedValue = $0 }
+        view.swipePeriod = swipePeriod
         view.connect()
         view.layout(for: zoom)
     }
@@ -22,13 +24,15 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         view.disconnect()
     }
 
-    final class AnchorView: UIView {
+    final class AnchorView: UIView, UIGestureRecognizerDelegate {
         private struct Pinch {
             let zoom: CGFloat
             let viewportY: CGFloat
             let contentY: CGFloat
         }
 
+        var swipePeriod: ((Int) -> Void)?
+        private var periodSwipes: [UISwipeGestureRecognizer] = []
         var setZoom: ((CGFloat) -> Void)?
         private weak var scrollView: UIScrollView?
         private var gesture: UIPinchGestureRecognizer?
@@ -51,6 +55,14 @@ struct CalendarPinchAnchor: UIViewRepresentable {
                     scroll.addGestureRecognizer(recognizer)
                     scrollView = scroll
                     gesture = recognizer
+                    for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+                        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(didSwipe(_:)))
+                        swipe.direction = direction
+                        swipe.delegate = self
+                        swipe.cancelsTouchesInView = false
+                        scroll.addGestureRecognizer(swipe)
+                        periodSwipes.append(swipe)
+                    }
                     return
                 }
                 ancestor = view.superview
@@ -60,6 +72,8 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         func disconnect() {
             if let gesture { scrollView?.removeGestureRecognizer(gesture) }
             gesture = nil
+            for swipe in periodSwipes { scrollView?.removeGestureRecognizer(swipe) }
+            periodSwipes.removeAll()
             scrollView = nil
             start = nil
             target = nil
@@ -79,6 +93,15 @@ struct CalendarPinchAnchor: UIViewRepresentable {
                                         animated: false)
                 self.target = nil
             }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer === scrollView?.panGestureRecognizer
+        }
+
+        @objc private func didSwipe(_ swipe: UISwipeGestureRecognizer) {
+            swipePeriod?(swipe.direction == .left ? 1 : -1)
         }
 
         @objc private func didPinch(_ gesture: UIPinchGestureRecognizer) {
