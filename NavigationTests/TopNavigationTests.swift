@@ -89,6 +89,30 @@ final class TopNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testCalendarScrollsFromAnEmptyTimeSlot() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
+        app.launch()
+
+        let calendarButton = app.buttons.matching(identifier: "カレンダー").firstMatch
+        XCTAssertTrue(calendarButton.waitForExistence(timeout: 10))
+        calendarButton.tap()
+        let hour = app.staticTexts["calendar-hour-9"]
+        XCTAssertTrue(hour.waitForExistence(timeout: 10))
+
+        let initialY = hour.frame.midY
+        let movement = min(180, app.frame.maxY - initialY - 120)
+        XCTAssertGreaterThan(movement, 50)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: app.frame.width - 65, dy: initialY + movement + 90 - app.frame.minY))
+        let finish = start.withOffset(CGVector(dx: 0, dy: -movement))
+        start.press(forDuration: 0.05, thenDragTo: finish)
+        XCTAssertFalse(app.navigationBars["予定を追加"].exists)
+        XCTAssertLessThan(hour.frame.midY, initialY - 25)
+    }
+
+    @MainActor
     func testCalendarUsesTheScreenWidthAndShowsEventTitles() {
         continueAfterFailure = false
         let app = XCUIApplication()

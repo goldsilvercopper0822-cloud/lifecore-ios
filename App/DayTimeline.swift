@@ -333,6 +333,7 @@ struct CalendarEmptySlot: View {
     let slot: (CGPoint) -> Slot?
     let add: (Date) -> Void
     @GestureState private var pressed: Slot?
+    private let holdTolerance: CGFloat = 10
 
     static func slot(day: Date, x: CGFloat, y: CGFloat, width: CGFloat, hourHeight: CGFloat) -> Slot? {
         guard let start = CalendarWorkDrag.date(day: day, y: y, hourHeight: hourHeight) else { return nil }
@@ -364,20 +365,25 @@ struct CalendarEmptySlot: View {
                         .accessibilityHidden(true)
                 }
             }
-            .gesture(
-                LongPressGesture(minimumDuration: 0.45)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.45, maximumDistance: holdTolerance)
                     .sequenced(before: DragGesture(minimumDistance: 0))
                     .updating($pressed) { value, pressed, _ in
                         if case .second(true, let drag?) = value {
-                            pressed = slot(drag.location)
+                            pressed = heldSlot(for: drag)
                         }
                     }
                     .onEnded { value in
                         guard case .second(true, let drag?) = value,
-                              let selected = slot(drag.location) else { return }
+                              let selected = heldSlot(for: drag) else { return }
                         add(selected.start)
                     }
             )
+    }
+
+    private func heldSlot(for drag: DragGesture.Value) -> Slot? {
+        guard hypot(drag.translation.width, drag.translation.height) <= holdTolerance else { return nil }
+        return slot(drag.startLocation)
     }
 }
 
