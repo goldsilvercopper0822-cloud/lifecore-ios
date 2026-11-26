@@ -191,6 +191,7 @@ struct DayTimeline: View {
                 .padding(.trailing, 8)
                 .background(CalendarPinchAnchor(zoom: $zoom, swipePeriod: swipePeriod))
             }
+            .accessibilityIdentifier("calendar-day-scroll")
         }
     }
 

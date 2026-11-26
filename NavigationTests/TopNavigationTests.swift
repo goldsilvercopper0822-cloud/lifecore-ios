@@ -101,12 +101,11 @@ final class TopNavigationTests: XCTestCase {
         let hour = app.staticTexts["calendar-hour-9"]
         XCTAssertTrue(hour.waitForExistence(timeout: 10))
 
+        let timeline = app.scrollViews["calendar-day-scroll"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 5))
         let initialY = hour.frame.midY
-        let movement = min(180, app.frame.maxY - initialY - 120)
-        XCTAssertGreaterThan(movement, 50)
-        let origin = app.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: app.frame.width - 65, dy: initialY + movement + 90 - app.frame.minY))
-        let finish = start.withOffset(CGVector(dx: 0, dy: -movement))
+        let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.83))
+        let finish = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.25))
         start.press(forDuration: 0.05, thenDragTo: finish)
         XCTAssertFalse(app.navigationBars["予定を追加"].exists)
         XCTAssertLessThan(hour.frame.midY, initialY - 25)
