@@ -137,11 +137,14 @@ struct DayTimeline: View {
                 }
                 .frame(width: width - 8, alignment: .leading)
                 .background {
-                    CalendarEmptySlot { point in
-                        guard point.x >= gutter + 8,
-                              let date = CalendarWorkDrag.date(day: day, y: point.y, hourHeight: hourHeight) else { return }
-                        addAt(date)
-                    }
+                    let left = gutter + 8
+                    let available = max(1, width - gutter - 20)
+                    let planWidth = actuals == nil ? available : available / 2
+                    CalendarEmptySlot(slot: { point in
+                        guard point.x >= left, point.x < left + planWidth else { return nil }
+                        return CalendarEmptySlot.slot(day: day, x: left, y: point.y,
+                                                      width: planWidth, hourHeight: hourHeight)
+                    }, add: addAt)
                 }
                 .overlay(alignment: .topLeading) {
                     let usableWidth = max(1, width - gutter - 20)
@@ -322,18 +325,57 @@ struct CalendarDropSurface {
 }
 
 struct CalendarEmptySlot: View {
-    let add: (CGPoint) -> Void
+    struct Slot {
+        let start: Date
+        let frame: CGRect
+    }
+
+    let slot: (CGPoint) -> Slot?
+    let add: (Date) -> Void
+    @GestureState private var pressed: Slot?
+
+    static func slot(day: Date, x: CGFloat, y: CGFloat, width: CGFloat, hourHeight: CGFloat) -> Slot? {
+        guard let start = CalendarWorkDrag.date(day: day, y: y, hourHeight: hourHeight) else { return nil }
+        let top = CGFloat(start.timeIntervalSince(JapanTime.calendar.startOfDay(for: day)) / 3600) * hourHeight
+        let duration = CGFloat(TaskPlanning.defaultPlacementDuration / 3600) * hourHeight
+        let frame = CGRect(x: x + 2, y: top, width: max(1, width - 4),
+                           height: min(duration, 24 * hourHeight - top))
+        return Slot(start: start, frame: frame)
+    }
 
     var body: some View {
         Color.clear
             .contentShape(Rectangle())
+            .overlay(alignment: .topLeading) {
+                if let pressed {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(.blue.opacity(0.22))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 5)
+                                .strokeBorder(.blue, style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
+                        }
+                        .overlay(alignment: .topLeading) {
+                            Text(JapanTime.clock(pressed.start)).font(.caption2.monospacedDigit())
+                                .lineLimit(1).padding(3)
+                        }
+                        .frame(width: pressed.frame.width, height: pressed.frame.height)
+                        .offset(x: pressed.frame.minX, y: pressed.frame.minY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .gesture(
                 LongPressGesture(minimumDuration: 0.45)
                     .sequenced(before: DragGesture(minimumDistance: 0))
+                    .updating($pressed) { value, pressed, _ in
+                        if case .second(true, let drag?) = value {
+                            pressed = slot(drag.location)
+                        }
+                    }
                     .onEnded { value in
                         guard case .second(true, let drag?) = value,
-                              abs(drag.translation.width) < 12, abs(drag.translation.height) < 12 else { return }
-                        add(drag.startLocation)
+                              let selected = slot(drag.location) else { return }
+                        add(selected.start)
                     }
             )
     }

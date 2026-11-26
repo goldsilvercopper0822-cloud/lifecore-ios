@@ -117,22 +117,22 @@ enum TaskPlanning {
                 let end: CalendarConnection.Boundary
 
                 let editable: Bool?
-                let task_id: Int?
+                let taskId: Int?
                 let priority: String?
-                let edit_kind: String?
+                let editKind: String?
 
                 func item(fixedEdit: ScheduleItem.FixedPlannerEdit?) -> ScheduleItem? {
                     guard let startDate = start.parsed(), let endDate = end.parsed(),
                           endDate > startDate else { return nil }
                     return ScheduleItem(id: "planner-" + id, title: summary, start: startDate,
                                         end: endDate, allDay: start.date != nil, plannerEventId: id,
-                                        taskImportant: priority == "高", linkedTaskID: task_id,
-                                        fixedPlannerEdit: editable == true && edit_kind == "fixed" ? fixedEdit : nil)
+                                        taskImportant: priority == "高", linkedTaskID: taskId,
+                                        fixedPlannerEdit: editable == true && (editKind == "fixed" || editKind == "work") ? fixedEdit : nil)
                 }
             }
             let items: [Event]
             let revision: Int?
-            let source_hash: String?
+            let sourceHash: String?
         }
 
         do {
@@ -141,7 +141,7 @@ enum TaskPlanning {
                 .init(name: "end", value: dayString(interval.end))
             ])
             let fixedEdit: ScheduleItem.FixedPlannerEdit?
-            if let revision = feed.revision, let hash = feed.source_hash, !hash.isEmpty {
+            if let revision = feed.revision, let hash = feed.sourceHash, !hash.isEmpty {
                 fixedEdit = .init(revision: revision, sourceHash: hash)
             } else {
                 fixedEdit = nil

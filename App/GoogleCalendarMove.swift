@@ -5,6 +5,7 @@ struct GoogleCalendarMove: View {
     let didSave: (Date) -> Void
 
     @State private var start: Date
+    @State private var end: Date
     @State private var saving = false
     @State private var error: String?
 
@@ -12,6 +13,7 @@ struct GoogleCalendarMove: View {
         self.item = item
         self.didSave = didSave
         _start = State(initialValue: start)
+        _end = State(initialValue: start.addingTimeInterval(item.end.timeIntervalSince(item.start)))
     }
 
     static func canOffer(_ item: ScheduleItem) -> Bool {
@@ -20,22 +22,19 @@ struct GoogleCalendarMove: View {
         return item.googleCalendar?.isEmpty == false && item.googleETag?.isEmpty == false
     }
 
-    private var end: Date { start.addingTimeInterval(item.end.timeIntervalSince(item.start)) }
-
     var body: some View {
         Form {
             Text(item.title).font(.headline)
             Section {
-                DatePicker("開始", selection: $start)
-                DatePicker("終了", selection: Binding(get: { end }, set: {
-                    start = $0.addingTimeInterval(-item.end.timeIntervalSince(item.start))
+                DatePicker("開始", selection: Binding(get: { start }, set: { value in
+                    end = value.addingTimeInterval(end.timeIntervalSince(start))
+                    start = value
                 }))
-            } footer: {
-                Text("予定を元の所要時間のまま移動します。")
+                DatePicker("終了", selection: $end)
             }
             if let error { Text(error).foregroundStyle(.secondary) }
             Button(saving ? "保存中" : "変更を保存") { Task { await save() } }
-                .disabled(saving || start == item.start)
+                .disabled(saving || end <= start || (start == item.start && end == item.end))
         }
         .navigationTitle("予定を移動")
         .navigationBarTitleDisplayMode(.inline)
@@ -64,23 +63,22 @@ struct GoogleCalendarMove: View {
 
     private struct FixedReceipt: Decodable {
         let saved: Bool
-        let block_id: String
+        let blockId: String
     }
 
-    private static func moveFixed(_ item: ScheduleItem, id: String,
-                                  edit: ScheduleItem.FixedPlannerEdit, to start: Date) async throws {
-        let duration = item.end.timeIntervalSince(item.start)
-        guard start > .now, duration <= 14 * 86_400 else {
+    private static func moveFixed(id: String,
+                                  edit: ScheduleItem.FixedPlannerEdit, to start: Date, end: Date) async throws {
+        guard start > .now, end > start, end.timeIntervalSince(start) <= 14 * 86_400 else {
             throw TaskPlanning.PlanningFailure.invalidTimes
         }
         let formatter = ISO8601DateFormatter()
         let payload = FixedMove(expected_revision: edit.revision, source_hash: edit.sourceHash,
                                 block_id: id, start: formatter.string(from: start),
-                                end: formatter.string(from: start.addingTimeInterval(duration)))
+                                end: formatter.string(from: end))
         let receipt: FixedReceipt = try await ServerTasks.send(
             path: "/api/day-planner/block", method: "PATCH", body: JSONEncoder().encode(payload)
         )
-        guard receipt.saved, receipt.block_id == id else { throw ServerTasks.Failure.invalidResponse }
+        guard receipt.saved, receipt.blockId == id else { throw ServerTasks.Failure.invalidResponse }
     }
 
     private func save() async {
@@ -90,7 +88,7 @@ struct GoogleCalendarMove: View {
         let target = start
         defer { saving = false }
         do {
-            try await Self.move(item, to: target)
+            try await Self.move(item, to: target, ending: end)
             didSave(target)
         } catch let failure as ServerTasks.Failure {
             if case .http(403) = failure {
@@ -103,16 +101,16 @@ struct GoogleCalendarMove: View {
         }
     }
 
-    static func move(_ item: ScheduleItem, to start: Date) async throws {
+    static func move(_ item: ScheduleItem, to start: Date, ending: Date? = nil) async throws {
+        let end = ending ?? start.addingTimeInterval(item.end.timeIntervalSince(item.start))
         if let edit = item.fixedPlannerEdit, let id = item.plannerEventId, canOffer(item) {
-            try await moveFixed(item, id: id, edit: edit, to: start)
+            try await moveFixed(id: id, edit: edit, to: start, end: end)
             return
         }
         guard canOffer(item), let calendar = item.googleCalendar, let etag = item.googleETag else {
             throw ServerTasks.Failure.invalidResponse
         }
         let eventId = item.googleEventId ?? item.id
-        let end = start.addingTimeInterval(item.end.timeIntervalSince(item.start))
         let formatter = ISO8601DateFormatter()
         let payload = Payload(etag: etag, start: .init(dateTime: formatter.string(from: start)),
                               end: .init(dateTime: formatter.string(from: end)))

@@ -1154,10 +1154,6 @@ struct SchedulePlacement: View {
                 DatePicker("開始", selection: Binding(get: { start }, set: moveStart))
                 DatePicker("終了", selection: $end)
             }
-            Section("配置プレビュー") {
-                CalendarPlacementPreview(start: start, end: end, items: (availabilityDay == day ? availability : nil)?
-                    .filter { $0.id != original?.id }, unavailable: availabilityFailed)
-            }
             Section("空き時間の候補") {
                 if availabilityDay != day || availability == nil && !availabilityFailed {
                     ProgressView("予定を確認中")
@@ -1222,12 +1218,12 @@ struct SchedulePlacement: View {
             guard let interval = JapanTime.calendar.dateInterval(of: .day, for: day) else {
                 throw CalendarConnection.Failure.invalidData
             }
-            async let google = CalendarConnection.fetchAll(in: interval)
+            async let google = try? CalendarConnection.fetchAll(in: interval)
             async let local = TaskPlanning.day(day)
             async let planner = TaskPlanning.plannerEvents(in: interval)
             let (googleItems, localFeed, plannerItems) = try await (google, local, planner)
             try Task.checkCancellation()
-            availability = googleItems + plannerItems + localFeed.items.filter { !$0.marker }.compactMap(\.item)
+            availability = (googleItems ?? []) + plannerItems + localFeed.items.filter { !$0.marker }.compactMap(\.item)
         } catch {
             if !Task.isCancelled { availabilityFailed = true }
         }
@@ -1285,63 +1281,6 @@ struct SchedulePlacement: View {
     }
 }
 
-private struct CalendarPlacementPreview: View {
-    let start: Date
-    let end: Date
-    let items: [ScheduleItem]?
-    var unavailable = false
-
-    var body: some View {
-        if end > start {
-            let day = JapanTime.calendar.startOfDay(for: start)
-            let lower = max(day, start.addingTimeInterval(-1800))
-            let upper = end.addingTimeInterval(1800)
-            let window = DateInterval(start: lower, end: upper)
-            let overlaps = (items ?? []).contains { !$0.allDay && $0.start < end && $0.end > start }
-            VStack(alignment: .leading, spacing: 8) {
-                Text(rangeLabel)
-                    .font(.subheadline.monospacedDigit())
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 6).fill(.secondary.opacity(0.08))
-                        ForEach((items ?? []).filter { !$0.allDay && $0.start < upper && $0.end > lower }) { item in
-                            block(from: item.start, to: item.end, in: window, width: geometry.size.width)
-                                .fill(.secondary.opacity(0.28))
-                                .frame(height: 40)
-                        }
-                        block(from: start, to: end, in: window, width: geometry.size.width)
-                            .stroke(overlaps ? Color.orange : Color.accentColor,
-                                    style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
-                            .frame(height: 36)
-                    }
-                }
-                .frame(height: 42)
-                .accessibilityHidden(true)
-                if items == nil {
-                    Text(unavailable ? "既存予定との重なりを確認できません" : "既存予定を確認中")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                else if overlaps { Label("既存の予定と重なります", systemImage: "exclamationmark.triangle").font(.caption) }
-            }
-        }
-    }
-
-    private var rangeLabel: String {
-        let beginning = "\(JapanTime.date(start)) \(JapanTime.clock(start))"
-        let ending = JapanTime.calendar.isDate(end, inSameDayAs: start)
-            ? JapanTime.clock(end)
-            : "\(JapanTime.date(end)) \(JapanTime.clock(end))"
-        return "\(beginning) 〜 \(ending)"
-    }
-
-    private func block(from: Date, to: Date, in window: DateInterval, width: CGFloat) -> Path {
-        let x = max(0, from.timeIntervalSince(window.start) / window.duration) * width
-        let right = min(1, to.timeIntervalSince(window.start) / window.duration) * width
-        return Path(roundedRect: CGRect(x: x, y: 2, width: max(0, right - x), height: 32),
-                    cornerRadius: 4)
-    }
-}
-
 private struct NewCalendarEvent: View {
     @Environment(\.dismiss) private var dismiss
     private enum Kind: String, CaseIterable {
@@ -1380,7 +1319,7 @@ private struct NewCalendarEvent: View {
     init(day: Date, proposedStart: Date?, items: [ScheduleItem], didSave: @escaping (Date) -> Void) {
         let start = proposedStart ?? JapanTime.calendar.startOfDay(for: day).addingTimeInterval(9 * 3600)
         _start = State(initialValue: start)
-        _end = State(initialValue: start.addingTimeInterval(proposedStart == nil ? 3600 : 1800))
+        _end = State(initialValue: start.addingTimeInterval(proposedStart == nil ? 3600 : TaskPlanning.defaultPlacementDuration))
         _previewItems = State(initialValue: items)
         self.didSave = didSave
     }
@@ -1416,15 +1355,20 @@ private struct NewCalendarEvent: View {
             .disabled(saving || fixedDraft != nil || eventSaved)
             DatePicker("終了", selection: $end)
                 .disabled(saving || fixedDraft != nil || eventSaved)
-            Section("配置プレビュー") {
-                CalendarPlacementPreview(start: start, end: end, items: previewItems, unavailable: previewFailed)
-                if previewFailed && previewItems != nil {
-                    Text("一部のLIFECORE予定を取得できませんでした。取得済みの予定で重なりを確認しています。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if googlePreviewError {
-                    Text("Googleカレンダーの予定を取得できませんでした。LIFECOREの固定予定は保存できます。")
-                        .font(.caption).foregroundStyle(.secondary)
+            if previewItems?.contains(where: { !$0.allDay && $0.isDeadline != true && $0.start < end && $0.end > start }) == true {
+                Label("既存の予定と重なります", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            if previewFailed || googlePreviewError {
+                Section {
+                    if previewFailed {
+                        Text("一部のLIFECORE予定との重なりを確認できませんでした。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if googlePreviewError {
+                        Text("Googleカレンダーの予定を取得できませんでした。LIFECOREの固定予定は保存できます。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             if let error { Text(error).foregroundStyle(.secondary) }

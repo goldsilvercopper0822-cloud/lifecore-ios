@@ -198,13 +198,16 @@ struct WeekTimeline: View {
             .padding(.leading, gutter)
         }
         .background {
-            CalendarEmptySlot { point in
-                guard point.x >= gutter, point.x < gutter + gridWidth else { return }
+            CalendarEmptySlot(slot: { point in
+                guard point.x >= gutter, point.x < gutter + gridWidth else { return nil }
                 let index = Int((point.x - gutter) / width)
-                guard columns.indices.contains(index),
-                      let date = CalendarWorkDrag.date(day: columns[index].day, y: point.y, hourHeight: hourHeight) else { return }
-                addAt(date)
-            }
+                guard columns.indices.contains(index) else { return nil }
+                let left = gutter + CGFloat(index) * width
+                let planWidth = actuals == nil ? width : width / 2
+                guard point.x < left + planWidth else { return nil }
+                return CalendarEmptySlot.slot(day: columns[index].day, x: left, y: point.y,
+                                              width: planWidth, hourHeight: hourHeight)
+            }, add: addAt)
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
             updateDropSurface(.init(frame: frame, gutter: gutter, columnWidth: width,
