@@ -332,8 +332,7 @@ struct CalendarEmptySlot: View {
 
     let slot: (CGPoint) -> Slot?
     let add: (Date) -> Void
-    @GestureState private var pressed: Slot?
-    private let holdTolerance: CGFloat = 10
+    @State private var pressed: Slot?
 
     static func slot(day: Date, x: CGFloat, y: CGFloat, width: CGFloat, hourHeight: CGFloat) -> Slot? {
         guard let start = CalendarWorkDrag.date(day: day, y: y, hourHeight: hourHeight) else { return nil }
@@ -345,8 +344,11 @@ struct CalendarEmptySlot: View {
     }
 
     var body: some View {
-        Color.clear
-            .contentShape(Rectangle())
+        EmptySlotPress { point, finished in
+            let selected = point.flatMap(slot)
+            pressed = finished ? nil : selected
+            if finished, let selected { add(selected.start) }
+        }
             .overlay(alignment: .topLeading) {
                 if let pressed {
                     RoundedRectangle(cornerRadius: 5)
@@ -365,25 +367,64 @@ struct CalendarEmptySlot: View {
                         .accessibilityHidden(true)
                 }
             }
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.45, maximumDistance: holdTolerance)
-                    .sequenced(before: DragGesture(minimumDistance: 0))
-                    .updating($pressed) { value, pressed, _ in
-                        if case .second(true, let drag?) = value {
-                            pressed = heldSlot(for: drag)
-                        }
-                    }
-                    .onEnded { value in
-                        guard case .second(true, let drag?) = value,
-                              let selected = heldSlot(for: drag) else { return }
-                        add(selected.start)
-                    }
-            )
+    }
+}
+
+/// Tracks a stationary press without adding a drag recognizer to the scroll content.
+private struct EmptySlotPress: UIViewRepresentable {
+    let update: (CGPoint?, Bool) -> Void
+
+    func makeUIView(context: Context) -> PressView { PressView() }
+
+    func updateUIView(_ view: PressView, context: Context) {
+        view.update = update
     }
 
-    private func heldSlot(for drag: DragGesture.Value) -> Slot? {
-        guard hypot(drag.translation.width, drag.translation.height) <= holdTolerance else { return nil }
-        return slot(drag.startLocation)
+    final class PressView: UIView, UIGestureRecognizerDelegate {
+        var update: ((CGPoint?, Bool) -> Void)?
+        private var initialPoint: CGPoint?
+        private let tolerance: CGFloat = 10
+
+        init() {
+            super.init(frame: .zero)
+            let press = UILongPressGestureRecognizer(target: self, action: #selector(handlePress(_:)))
+            press.minimumPressDuration = 0.45
+            press.allowableMovement = tolerance
+            press.cancelsTouchesInView = false
+            press.delegate = self
+            addGestureRecognizer(press)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer is UIPanGestureRecognizer || otherGestureRecognizer is UIPinchGestureRecognizer
+        }
+
+        @objc private func handlePress(_ press: UILongPressGestureRecognizer) {
+            let point = press.location(in: self)
+            switch press.state {
+            case .began:
+                initialPoint = point
+                update?(point, false)
+            case .changed, .ended:
+                if let initialPoint, hypot(point.x - initialPoint.x, point.y - initialPoint.y) <= tolerance {
+                    if press.state == .ended {
+                        self.initialPoint = nil
+                        update?(initialPoint, true)
+                    }
+                } else {
+                    initialPoint = nil
+                    update?(nil, false)
+                }
+            case .cancelled, .failed:
+                initialPoint = nil
+                update?(nil, false)
+            default:
+                break
+            }
+        }
     }
 }
 
