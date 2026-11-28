@@ -254,14 +254,18 @@ struct GoalReportsScreen: View {
 
     private func synchronizeGoals() {
         guard loaded, !loadError else { return }
-        guard let identity = FileManager.default.ubiquityIdentityToken else {
+        guard let accountToken = FileManager.default.ubiquityIdentityToken else {
             syncNotice = "iCloudに接続すると、同じApple Accountの端末間で同期できます。"
+            return
+        }
+        guard let identity = accountToken as? NSObject else {
+            syncNotice = "iCloud同期を確認できませんでした。目標と報告書は端末で使えます。"
             return
         }
         do {
             let defaults = UserDefaults.standard
             if let saved = defaults.data(forKey: Self.identityKey) {
-                let classes: [AnyClass] = [type(of: identity as NSObject), NSData.self, NSString.self, NSNumber.self]
+                let classes: [AnyClass] = [type(of: identity), NSData.self, NSString.self, NSNumber.self]
                 let previous = try NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: saved) as? NSObject
                 guard previous?.isEqual(identity) == true else {
                     syncNotice = "Apple Accountが変わったため、この端末の目標の同期を停止しています。"
