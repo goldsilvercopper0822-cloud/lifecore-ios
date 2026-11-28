@@ -107,7 +107,6 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(event.waitForExistence(timeout: 5))
         let emptyHour = app.staticTexts["calendar-hour-11"]
         XCTAssertTrue(emptyHour.exists)
-        let initialY = hour.frame.midY
         let startPoint = CGPoint(x: event.frame.midX, y: emptyHour.frame.midY + 20)
         let visibleTimeline = timeline.frame.intersection(app.frame)
         XCTAssertTrue(visibleTimeline.contains(startPoint), "Empty slot is outside \(visibleTimeline): \(startPoint)")
@@ -118,9 +117,15 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 5), "A stationary press on the empty slot should open the editor")
         editor.buttons["キャンセル"].tap()
         XCTAssertFalse(editor.exists)
-        timeline.swipeUp()
+        // A tall iPad can open with midnight already visible at the bottom of the viewport.
+        // Move toward earlier hours first so both directions have content to scroll into.
+        let initialY = hour.frame.midY
+        timeline.swipeDown(velocity: .slow)
+        let earlierHoursY = hour.frame.midY
+        XCTAssertGreaterThan(earlierHoursY, initialY + 25)
+        timeline.swipeUp(velocity: .slow)
         XCTAssertFalse(editor.exists)
-        XCTAssertLessThan(hour.frame.midY, initialY - 25, "A vertical swipe through \(visibleTimeline) should scroll the hours")
+        XCTAssertLessThan(hour.frame.midY, earlierHoursY - 25)
     }
 
     @MainActor
