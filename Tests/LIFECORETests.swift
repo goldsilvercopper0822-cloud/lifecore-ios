@@ -4,6 +4,27 @@ import WebKit
 
 final class LIFECORETests: XCTestCase {
     @MainActor
+    func testGoalSyncPreservesBothDevicesReportsAndUsesTheLatestCriteria() throws {
+        let sharedReport = GoalReportsScreen.Report(day: "2026-11-26", isPlan: false,
+                                                    attempt: "初回の確認", result: "", next: "")
+        let offlineReport = GoalReportsScreen.Report(day: "2026-11-27", isPlan: false,
+                                                     attempt: "端末で追加", result: "", next: "")
+        let local = GoalReportsScreen.Goal(title: "確認を改善", reports: [sharedReport, offlineReport])
+        var remote = local
+        remote.criteria = "当日中に確認を終える"
+        remote.editedAt = Date(timeIntervalSince1970: 1)
+        remote.reports = [sharedReport]
+
+        let merged = GoalReportsScreen.mergeGoals([local], [remote])
+        let goal = try XCTUnwrap(merged.first)
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(goal.criteria, remote.criteria)
+        XCTAssertEqual(goal.reports.map(\.id), [offlineReport.id, sharedReport.id])
+        XCTAssertEqual(GoalReportsScreen.mergeGoals([remote], [local]), merged)
+        XCTAssertEqual(GoalReportsScreen.mergeGoals(merged, [remote]), merged)
+    }
+
+    @MainActor
     func testAppTaskStylesApplyWithTheWebPagesStylePolicy() throws {
         let received = expectation(description: "WebKit applied the task stylesheet")
         let observer = AppearanceObserver(received)
