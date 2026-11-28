@@ -32,7 +32,7 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         }
 
         var swipePeriod: ((Int) -> Void)?
-        private var periodSwipes: [UISwipeGestureRecognizer] = []
+        private var periodPan: UIPanGestureRecognizer?
         var setZoom: ((CGFloat) -> Void)?
         private weak var scrollView: UIScrollView?
         private var gesture: UIPinchGestureRecognizer?
@@ -55,14 +55,12 @@ struct CalendarPinchAnchor: UIViewRepresentable {
                     scroll.addGestureRecognizer(recognizer)
                     scrollView = scroll
                     gesture = recognizer
-                    for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
-                        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(didSwipe(_:)))
-                        swipe.direction = direction
-                        swipe.delegate = self
-                        swipe.cancelsTouchesInView = false
-                        scroll.addGestureRecognizer(swipe)
-                        periodSwipes.append(swipe)
-                    }
+                    let pan = UIPanGestureRecognizer(target: self, action: #selector(didPanPeriod(_:)))
+                    pan.maximumNumberOfTouches = 1
+                    pan.delegate = self
+                    pan.cancelsTouchesInView = false
+                    scroll.addGestureRecognizer(pan)
+                    periodPan = pan
                     return
                 }
                 ancestor = view.superview
@@ -72,8 +70,8 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         func disconnect() {
             if let gesture { scrollView?.removeGestureRecognizer(gesture) }
             gesture = nil
-            for swipe in periodSwipes { scrollView?.removeGestureRecognizer(swipe) }
-            periodSwipes.removeAll()
+            if let periodPan { scrollView?.removeGestureRecognizer(periodPan) }
+            periodPan = nil
             scrollView = nil
             start = nil
             target = nil
@@ -100,8 +98,17 @@ struct CalendarPinchAnchor: UIViewRepresentable {
             otherGestureRecognizer === scrollView?.panGestureRecognizer
         }
 
-        @objc private func didSwipe(_ swipe: UISwipeGestureRecognizer) {
-            swipePeriod?(swipe.direction == .left ? 1 : -1)
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = periodPan, gestureRecognizer === pan else { return true }
+            let velocity = pan.velocity(in: scrollView)
+            return abs(velocity.x) > abs(velocity.y) * 1.25
+        }
+
+        @objc private func didPanPeriod(_ pan: UIPanGestureRecognizer) {
+            guard pan.state == .ended else { return }
+            let distance = pan.translation(in: scrollView)
+            guard abs(distance.x) >= 40, abs(distance.x) > abs(distance.y) * 1.25 else { return }
+            swipePeriod?(distance.x < 0 ? 1 : -1)
         }
 
         @objc private func didPinch(_ gesture: UIPinchGestureRecognizer) {

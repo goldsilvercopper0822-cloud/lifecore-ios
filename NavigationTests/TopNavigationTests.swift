@@ -103,12 +103,22 @@ final class TopNavigationTests: XCTestCase {
 
         let timeline = app.scrollViews["calendar-day-scroll"]
         XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+        let event = app.buttons["calendar-event-layout-wide"]
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
+        let emptyHour = app.staticTexts["calendar-hour-11"]
+        XCTAssertTrue(emptyHour.exists)
         let initialY = hour.frame.midY
-        let start = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.83))
-        let finish = timeline.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.25))
+        let startPoint = CGPoint(x: event.frame.midX, y: emptyHour.frame.midY + 20)
+        let finishPoint = CGPoint(x: startPoint.x, y: initialY + 16)
+        let visibleTimeline = timeline.frame.intersection(app.frame)
+        XCTAssertTrue(visibleTimeline.contains(startPoint), "Empty slot is outside \(visibleTimeline): \(startPoint)")
+        XCTAssertTrue(visibleTimeline.contains(finishPoint), "Drag ends outside \(visibleTimeline): \(finishPoint)")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: startPoint.x - app.frame.minX, dy: startPoint.y - app.frame.minY))
+        let finish = origin.withOffset(CGVector(dx: finishPoint.x - app.frame.minX, dy: finishPoint.y - app.frame.minY))
         start.press(forDuration: 0.05, thenDragTo: finish)
         XCTAssertFalse(app.navigationBars["予定を追加"].exists)
-        XCTAssertLessThan(hour.frame.midY, initialY - 25)
+        XCTAssertLessThan(hour.frame.midY, initialY - 25, "Drag from \(startPoint) to \(finishPoint) in \(visibleTimeline)")
     }
 
     @MainActor
