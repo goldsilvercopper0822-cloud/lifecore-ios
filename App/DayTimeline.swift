@@ -142,7 +142,10 @@ struct DayTimeline: View {
                     let available = max(1, width - gutter - 20)
                     let planWidth = actuals == nil ? available : available / 2
                     CalendarEmptySlot(slot: { point in
-                        guard point.x >= left, point.x < left + planWidth else { return nil }
+                        let x = point.x - left
+                        guard x >= 0, x < planWidth,
+                              !CalendarEmptySlot.hasEvent(at: CGPoint(x: x, y: point.y), events: events,
+                                                         planWidth: planWidth, hourHeight: hourHeight) else { return nil }
                         return CalendarEmptySlot.slot(day: day, x: left, y: point.y,
                                                       width: planWidth, hourHeight: hourHeight)
                     }, add: addAt)
@@ -345,8 +348,19 @@ struct CalendarEmptySlot: View {
         return Slot(start: start, frame: frame)
     }
 
+    static func hasEvent(at point: CGPoint, events: [DayTimelineLayout.Event], planWidth: CGFloat,
+                         hourHeight: CGFloat) -> Bool {
+        events.contains { event in
+            let laneWidth = planWidth / CGFloat(event.columns)
+            let top = CGFloat(event.start / 60) * hourHeight
+            let bottom = CGFloat(event.end / 60) * hourHeight
+            let left = CGFloat(event.column) * laneWidth
+            return point.x >= left && point.x < left + laneWidth && point.y >= top && point.y < bottom
+        }
+    }
+
     var body: some View {
-        EmptySlotPress { point, finished in
+        EmptySlotPress(canStart: { slot($0) != nil }) { point, finished in
             let selected = point.flatMap(slot)
             pressed = finished ? nil : selected
             if finished, let selected { add(selected.start) }
@@ -372,32 +386,74 @@ struct CalendarEmptySlot: View {
     }
 }
 
-/// Tracks a stationary press without adding a drag recognizer to the scroll content.
+/// Observes stationary presses on the scroll view while leaving the grid background touch-transparent.
 private struct EmptySlotPress: UIViewRepresentable {
+    let canStart: (CGPoint) -> Bool
     let update: (CGPoint?, Bool) -> Void
 
     func makeUIView(context: Context) -> PressView { PressView() }
 
     func updateUIView(_ view: PressView, context: Context) {
+        view.canStart = canStart
         view.update = update
+        view.connect()
+    }
+
+    static func dismantleUIView(_ view: PressView, coordinator: ()) {
+        view.disconnect()
     }
 
     final class PressView: UIView, UIGestureRecognizerDelegate {
+        var canStart: ((CGPoint) -> Bool)?
         var update: ((CGPoint?, Bool) -> Void)?
+        private weak var scrollView: UIScrollView?
         private var initialPoint: CGPoint?
         private let tolerance: CGFloat = 10
 
-        init() {
-            super.init(frame: .zero)
+        private lazy var press: UILongPressGestureRecognizer = {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(handlePress(_:)))
             press.minimumPressDuration = 0.45
             press.allowableMovement = tolerance
             press.cancelsTouchesInView = false
             press.delegate = self
-            addGestureRecognizer(press)
+            return press
+        }()
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
         }
 
         required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { disconnect() } else { connect() }
+        }
+
+        func connect() {
+            guard window != nil, scrollView == nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    scrollView = scroll
+                    scroll.addGestureRecognizer(press)
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+
+        func disconnect() {
+            scrollView?.removeGestureRecognizer(press)
+            scrollView = nil
+            initialPoint = nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            let point = touch.location(in: self)
+            return bounds.contains(point) && canStart?(point) == true
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {

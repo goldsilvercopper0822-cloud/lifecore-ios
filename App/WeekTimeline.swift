@@ -205,7 +205,10 @@ struct WeekTimeline: View {
                 guard columns.indices.contains(index) else { return nil }
                 let left = gutter + CGFloat(index) * width
                 let planWidth = actuals == nil ? width : width / 2
-                guard point.x < left + planWidth else { return nil }
+                let x = point.x - left
+                guard x < planWidth,
+                      !CalendarEmptySlot.hasEvent(at: CGPoint(x: x, y: point.y), events: columns[index].timed,
+                                                 planWidth: planWidth, hourHeight: hourHeight) else { return nil }
                 return CalendarEmptySlot.slot(day: columns[index].day, x: left, y: point.y,
                                               width: planWidth, hourHeight: hourHeight)
             }, add: addAt)

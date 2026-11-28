@@ -116,8 +116,13 @@ final class TopNavigationTests: XCTestCase {
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let start = origin.withOffset(CGVector(dx: startPoint.x - app.frame.minX, dy: startPoint.y - app.frame.minY))
         let finish = origin.withOffset(CGVector(dx: finishPoint.x - app.frame.minX, dy: finishPoint.y - app.frame.minY))
+        let editor = app.navigationBars["予定を追加"]
+        start.press(forDuration: 0.85)
+        XCTAssertTrue(editor.waitForExistence(timeout: 5), "A stationary press on the empty slot should open the editor")
+        editor.buttons["キャンセル"].tap()
+        XCTAssertFalse(editor.exists)
         start.press(forDuration: 0.05, thenDragTo: finish)
-        XCTAssertFalse(app.navigationBars["予定を追加"].exists)
+        XCTAssertFalse(editor.exists)
         XCTAssertLessThan(hour.frame.midY, initialY - 25, "Drag from \(startPoint) to \(finishPoint) in \(visibleTimeline)")
     }
 
