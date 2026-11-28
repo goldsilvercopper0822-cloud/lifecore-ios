@@ -1,6 +1,9 @@
 name: iOS verification
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - calendar-fixed-default
 permissions:
   contents: read
 jobs:
