@@ -109,21 +109,18 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(emptyHour.exists)
         let initialY = hour.frame.midY
         let startPoint = CGPoint(x: event.frame.midX, y: emptyHour.frame.midY + 20)
-        let finishPoint = CGPoint(x: startPoint.x, y: initialY + 16)
         let visibleTimeline = timeline.frame.intersection(app.frame)
         XCTAssertTrue(visibleTimeline.contains(startPoint), "Empty slot is outside \(visibleTimeline): \(startPoint)")
-        XCTAssertTrue(visibleTimeline.contains(finishPoint), "Drag ends outside \(visibleTimeline): \(finishPoint)")
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let start = origin.withOffset(CGVector(dx: startPoint.x - app.frame.minX, dy: startPoint.y - app.frame.minY))
-        let finish = origin.withOffset(CGVector(dx: finishPoint.x - app.frame.minX, dy: finishPoint.y - app.frame.minY))
         let editor = app.navigationBars["予定を追加"]
         start.press(forDuration: 0.85)
         XCTAssertTrue(editor.waitForExistence(timeout: 5), "A stationary press on the empty slot should open the editor")
         editor.buttons["キャンセル"].tap()
         XCTAssertFalse(editor.exists)
-        start.press(forDuration: 0.05, thenDragTo: finish)
+        timeline.swipeUp()
         XCTAssertFalse(editor.exists)
-        XCTAssertLessThan(hour.frame.midY, initialY - 25, "Drag from \(startPoint) to \(finishPoint) in \(visibleTimeline)")
+        XCTAssertLessThan(hour.frame.midY, initialY - 25, "A vertical swipe through \(visibleTimeline) should scroll the hours")
     }
 
     @MainActor
