@@ -22,13 +22,24 @@ jobs:
         run: |
           brew install xcodegen
           xcodegen generate
-      - name: Verify calendar scrolling and goal model
+      - name: Boot the simulator
+        id: simulator
+        timeout-minutes: 5
         env:
           DEVICE_FAMILY: ${{ matrix.device }}
         run: |
           set -euo pipefail
           device_id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for ds in json.load(sys.stdin)["devices"].values() for d in ds if d["name"].startswith(sys.argv[1]) and d["isAvailable"]))' "$DEVICE_FAMILY")
+          xcrun simctl bootstatus "$device_id" -b
+          printf 'device_id=%s\n' "$device_id" >> "$GITHUB_OUTPUT"
+      - name: Verify calendar scrolling and goal model
+        timeout-minutes: 12
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.device_id }}
+        run: |
+          set -euo pipefail
           xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE \
-            -destination "platform=iOS Simulator,id=$device_id" -derivedDataPath build \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build \
+            -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO -only-testing:LIFECORETests \
             -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsFromAnEmptyTimeSlot test
