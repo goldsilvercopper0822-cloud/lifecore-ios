@@ -8,12 +8,16 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: macos-26-intel
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        device: [iPhone, iPad]
+        include:
+          - device: iPhone
+            runner: macos-26-intel
+          - device: iPad
+            runner: macos-26
     steps:
       - uses: actions/checkout@v4
         with:
