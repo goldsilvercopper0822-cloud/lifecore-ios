@@ -90,11 +90,12 @@ enum ServerTasks {
         let category: String?
         let project: String?
         let projectID: String?
+        let todayDay: String?
 
         enum CodingKeys: String, CodingKey {
             case requestID = "request_id", title, description, priority
             case dueDay = "due_day", dueClock = "due_clock"
-            case category, project, projectID = "project_id"
+            case category, project, projectID = "project_id", todayDay = "today_day"
         }
 
         init(_ task: TaskItem) {
@@ -111,6 +112,7 @@ enum ServerTasks {
             category = task.category
             project = task.project
             projectID = task.projectID
+            todayDay = task.todayDay
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.calendar = JapanTime.calendar

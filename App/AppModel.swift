@@ -169,7 +169,11 @@ final class AppModel: ObservableObject {
             guard updated[index].important else { return false }
             updated[index].snoozedUntil = now.addingTimeInterval(10 * 60)
         }
-        return replaceTasks(updated)
+        guard replaceTasks(updated) else { return false }
+        if #available(iOS 26.0, *), updated[index].phase == .completed {
+            TaskAlarmSection.cancelAfterCompletion(taskKey: "device-\(id)")
+        }
+        return true
     }
 
     private func replaceTasks(_ updated: [TaskItem]) -> Bool {

@@ -9,6 +9,7 @@ struct TaskAlarmSection: View {
     let completed: Bool
     let taskKey: String
     let startKnown: Bool
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage private var followsStart: Bool
     @AppStorage private var alarmID: String
     @State private var date = Date.now.addingTimeInterval(300)
@@ -56,6 +57,14 @@ struct TaskAlarmSection: View {
         }
         .environment(\.timeZone, JapanTime.zone)
         .task(id: StartState(date: start, known: startKnown)) { await syncStart() }
+        .task {
+            for await _ in AlarmManager.shared.alarmUpdates {
+                if !busy { refresh() }
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await syncStart() } }
+        }
         .onChange(of: completed) { _, _ in Task { await syncStart() } }
         .onChange(of: followsStart) { _, enabled in
             if enabled { Task { await syncStart() } }
@@ -69,8 +78,8 @@ struct TaskAlarmSection: View {
     }
 
     private func syncStart() async {
-        refresh()
         guard !busy else { return }
+        refresh()
         if completed || (startKnown && followsStart && start == nil) {
             cancel()
             if alarmID.isEmpty { followsStart = false }
@@ -146,6 +155,23 @@ struct TaskAlarmSection: View {
             self.error = "アラームを解除できませんでした。"
             refresh()
         }
+    }
+
+    @MainActor
+    static func cancelAfterCompletion(taskKey: String) {
+        let defaults = UserDefaults.standard
+        let alarmKey = "taskAlarm.\(taskKey)"
+        if let id = defaults.string(forKey: alarmKey).flatMap(UUID.init(uuidString:)) {
+            do {
+                if try AlarmManager.shared.alarms.contains(where: { $0.id == id }) {
+                    try AlarmManager.shared.cancel(id: id)
+                }
+            } catch {
+                return
+            }
+        }
+        defaults.removeObject(forKey: alarmKey)
+        defaults.removeObject(forKey: "taskAlarmFollowsStart.\(taskKey)")
     }
 }
 

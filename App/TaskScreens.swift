@@ -660,6 +660,10 @@ private struct TaskEditor: View {
             Form {
                 Section {
                     TextField("タスク名", text: $draft.title)
+                    Toggle("今日やる", isOn: Binding(
+                        get: { draft.todayDay == TaskPlanning.dayString(.now) },
+                        set: { draft.todayDay = $0 ? TaskPlanning.dayString(.now) : nil }
+                    ))
                 }
                 if let id = draft.attachmentID, let capture = SharedCapture.read(id) {
                     Section("共有した内容") { CaptureContent(capture: capture) }

@@ -254,6 +254,29 @@ final class LIFECORETests: XCTestCase {
         XCTAssertEqual(today.first?.timeLabel, "終日")
         XCTAssertEqual(ScheduleItem.today(items, on: midnight.addingTimeInterval(86400)).map(\.id), ["tomorrow"])
     }
+
+    func testRecurringGoogleEventsKeepTheirCalendarForSharedColors() throws {
+        let json = """
+        {"calendar_id":"primary", "items":[
+          {"id":"occurrence", "recurring_event_id":"series",
+           "start":{"date":"2026-12-03"}, "end":{"date":"2026-12-04"}}
+        ]}
+        """
+        let event = try XCTUnwrap(CalendarConnection.decode(Data(json.utf8)).first)
+        XCTAssertNil(event.googleCalendar)
+        XCTAssertEqual(event.googleColorCalendar, "primary")
+        XCTAssertEqual(event.id, "occurrence")
+    }
+
+    func testTodayTaskRegistrationDoesNotSetADeadline() throws {
+        var task = TaskItem(title: "今日の確認")
+        task.todayDay = "2026-12-03"
+        let encoded = try JSONEncoder().encode(ServerTasks.Draft(task))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(payload["today_day"] as? String, "2026-12-03")
+        XCTAssertNil(payload["due_day"])
+        XCTAssertNil(payload["due_clock"])
+    }
 }
 
 @MainActor

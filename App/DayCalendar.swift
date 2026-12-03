@@ -343,12 +343,22 @@ struct DayCalendar: View {
     private func eventDetail(_ event: ScheduleItem, close: @escaping () -> Void) -> some View {
         List {
             if let id = event.linkedTaskID ?? CalendarWorkDrag.taskID(event) {
+                NavigationLink("タスクの詳細を編集") {
+                    CalendarLinkedTaskEditor(taskID: id) { refreshAfterSave(event.start) }
+                }
                 CalendarTaskNameEditor(taskID: id, title: event.title, important: event.taskImportant == true) {
                     refreshAfterSave(event.start)
                 }
                 .id(id)
                 QuickImportantButton(taskID: id) {
                     refreshAfterSave(event.start)
+                }
+                Button("タスクを完了", systemImage: "checkmark.circle") {
+                    completeCalendarTask(id, onSuccess: close)
+                }
+                .disabled(completingTask || dropInProgress)
+                if let completionError {
+                    Text(completionError).font(.footnote).foregroundStyle(.red)
                 }
             } else {
                 ImportantTaskTitle(title: event.title, important: event.taskImportant == true).font(.headline)
@@ -479,17 +489,22 @@ struct DayCalendar: View {
     }
 
     private func completeCalendarTask(_ task: TaskPlanning.UnscheduledTask) {
+        completeCalendarTask(task.id) {}
+    }
+
+    private func completeCalendarTask(_ taskID: Int, onSuccess: @escaping () -> Void) {
         guard !completingTask, !dropInProgress else { return }
         completingTask = true
         completionError = nil
         Task {
             defer { completingTask = false }
             do {
-                let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(task.id)")
-                guard current.id == task.id, current.completed || current.workRevision != nil else {
+                let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(taskID)")
+                guard current.id == taskID, current.completed || current.workRevision != nil else {
                     throw ServerTasks.Failure.invalidResponse
                 }
                 if !current.completed { try await taskChanges.complete(current) }
+                onSuccess()
                 refreshTaskFeed = true
                 await load(period, reset: false)
             } catch {

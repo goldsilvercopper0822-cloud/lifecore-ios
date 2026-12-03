@@ -128,8 +128,8 @@ actor ImportantNotifications {
         guard revision == latestRevision else { return false }
         let allowed = [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus)
         let now = Date()
-        let items = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-        let reminders = allowed ? tasks.flatMap { $0.reminders(after: now) }
+        let items = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        let reminders = allowed ? items.values.flatMap { $0.reminders(after: now) }
             .sorted { $0.date < $1.date } : []
         // Keep one slot available for the explicitly requested test notification.
         let desired = Array(reminders.prefix(63))
@@ -139,13 +139,13 @@ actor ImportantNotifications {
         }
         let obsolete = ordinary.map(\.identifier).filter { !identifiers.contains($0) }
         center.removePendingNotificationRequests(withIdentifiers: obsolete)
-        center.removeDeliveredNotifications(withIdentifiers: tasks.filter { $0.phase == .completed || !$0.important }
+        center.removeDeliveredNotifications(withIdentifiers: items.values.filter { $0.phase == .completed || !$0.important }
             .flatMap { task in
                 [TaskReminder.Kind.start, .due, .snooze, .test].map {
                     TaskReminder(task: task.id, kind: $0, date: now).identifier
                 }
             })
-        let invalidTestIDs = tasks.filter { $0.phase == .completed || !$0.important }.map {
+        let invalidTestIDs = items.values.filter { $0.phase == .completed || !$0.important }.map {
             TaskReminder(task: $0.id, kind: .test, date: now).identifier
         }
         center.removePendingNotificationRequests(withIdentifiers: invalidTestIDs)

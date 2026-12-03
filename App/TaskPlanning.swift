@@ -276,6 +276,9 @@ enum TaskPlanning {
             path: "/api/tasks/\(id)/work", method: "PATCH", body: JSONEncoder().encode(update)
         )
         guard receipt.id == id else { throw ServerTasks.Failure.invalidResponse }
+        if #available(iOS 26.0, *), update.state == ServerWorkState.completed.rawValue {
+            await TaskAlarmSection.cancelAfterCompletion(taskKey: "server-\(id)")
+        }
     }
 
     private struct MutationReceipt: Decodable { let id: Int }

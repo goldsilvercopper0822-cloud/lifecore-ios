@@ -195,7 +195,7 @@ enum CalendarConnection {
                                 end: max(end, start.addingTimeInterval(1)), allDay: event.start.date != nil,
                                 googleCalendar: movable ? calendar : nil,
                                 googleETag: event.etag, googleEventId: rawIdentifiers ? nil : event.id,
-                                googleColorCalendar: rawIdentifiers && feed.calendarId != nil ? nil : calendar)
+                                googleColorCalendar: calendar)
         }
     }
 

@@ -145,6 +145,9 @@ struct NativeHome: View {
     }
     @State private var scheduleUnavailable = false
     @State private var completion: HomeData.Task?
+    @State private var todayTasks: [HomeData.Task] = []
+    @State private var todayTasksError: String?
+    @State private var todayTasksRequest = UUID()
     @StateObject private var taskChanges = ServerTaskListModel()
 
     var body: some View {
@@ -212,6 +215,17 @@ struct NativeHome: View {
 
     private func homeList(includesSchedule: Bool) -> some View {
         List {
+            Section("今日やるタスク") {
+                if let todayTasksError {
+                    Text(todayTasksError).font(.footnote).foregroundStyle(.secondary)
+                    Button("再読み込み") { Task { await refreshTodayTasks() } }
+                } else if todayTasks.isEmpty {
+                    Text("今日やるタスクはありません").foregroundStyle(.secondary)
+                }
+                ForEach(todayTasks) { task in
+                    completableTaskRow(task)
+                }
+            }
             if let snapshot {
                 if let timer = snapshot.timer {
                     Section("ポモドーロ") {
@@ -234,7 +248,7 @@ struct NativeHome: View {
                     Section("今すぐ始める") {
                         if let first = snapshot.tasks.first {
                             VStack(alignment: .leading, spacing: 12) {
-                                taskRow(first)
+                                completableTaskRow(first)
                                 if first.signature?.isEmpty == false {
                                     Button("作業を始める", systemImage: "play.fill") { start(first) }
                                         .buttonStyle(.borderedProminent)
@@ -245,7 +259,7 @@ struct NativeHome: View {
                             if snapshot.tasks.count > 1 {
                                 DisclosureGroup("ほかの開始候補", isExpanded: $showCandidates) {
                                     ForEach(snapshot.tasks.dropFirst()) { candidate in
-                                        taskRow(candidate)
+                                        completableTaskRow(candidate)
                                         if candidate.signature?.isEmpty == false {
                                             Button("作業を始める", systemImage: "play.fill") { start(candidate) }
                                                 .disabled(working || loadError != nil)
@@ -262,22 +276,13 @@ struct NativeHome: View {
                     Section("今日中に終える") {
                         if deadlines.items.isEmpty { Text("今日が期限のタスクはありません").foregroundStyle(.secondary) }
                         ForEach(deadlines.items) { task in
-                            HStack {
-                                Button { completion = task } label: {
-                                    Image(systemName: "square")
-                                        .frame(width: 30, height: 36)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("完了にする")
-                                .disabled(working)
-                                taskRow(task)
-                            }
+                            completableTaskRow(task)
                         }
                     }
                     if !deadlines.overdueItems.isEmpty {
                         Section {
                             DisclosureGroup(isExpanded: $showOverdue) {
-                                ForEach(deadlines.overdueItems) { taskRow($0) }
+                                ForEach(deadlines.overdueItems) { completableTaskRow($0) }
                             } label: {
                                 Label("期限超過 \(deadlines.overdueItems.count)件", systemImage: "clock")
                                     .foregroundStyle(.orange)
@@ -325,12 +330,27 @@ struct NativeHome: View {
             defer { working = false }
             do {
                 let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(task.id)")
-                guard current.id == task.id, current.workRevision != nil else { throw ServerTasks.Failure.invalidResponse }
-                try await taskChanges.complete(current)
+                guard current.id == task.id, current.completed || current.workRevision != nil else {
+                    throw ServerTasks.Failure.invalidResponse
+                }
+                if !current.completed { try await taskChanges.complete(current) }
             } catch {
                 actionError = error.localizedDescription
             }
             await refreshSnapshot()
+            await refreshTodayTasks()
+        }
+    }
+
+    private func completableTaskRow(_ task: HomeData.Task) -> some View {
+        HStack {
+            Button { completion = task } label: {
+                Image(systemName: "square").frame(width: 30, height: 36)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("完了にする")
+            .disabled(working)
+            taskRow(task)
         }
     }
 
@@ -402,8 +422,29 @@ struct NativeHome: View {
     private func refresh() async {
         async let notices: Void = refreshInbox()
         async let agenda: Void = refreshSchedule()
+        async let today: Void = refreshTodayTasks()
         await refreshSnapshot()
-        _ = await (notices, agenda)
+        _ = await (notices, agenda, today)
+    }
+
+    private func refreshTodayTasks() async {
+        struct Feed: Decodable { let todayItems: [HomeData.Task] }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_NATIVE_HOME_FIXTURE"] == "1" { return }
+        #endif
+        let request = UUID()
+        todayTasksRequest = request
+        do {
+            let feed: Feed = try await ServerTasks.send(path: "/api/task-attention/state")
+            try Task.checkCancellation()
+            guard todayTasksRequest == request else { return }
+            todayTasks = feed.todayItems
+            todayTasksError = nil
+        } catch {
+            if !Task.isCancelled, todayTasksRequest == request {
+                todayTasksError = "今日やるタスクを取得できませんでした。"
+            }
+        }
     }
 
     private func refreshSchedule() async {

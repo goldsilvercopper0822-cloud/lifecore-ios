@@ -1,5 +1,65 @@
 import SwiftUI
 
+struct CalendarLinkedTaskEditor: View {
+    let taskID: Int
+    let didSave: () -> Void
+    @State private var task: ServerTask?
+    @State private var taxonomy: ServerTasks.Taxonomy?
+    @State private var error: String?
+    @State private var stateTask: ServerTask?
+
+    var body: some View {
+        List {
+            if let task {
+                Section {
+                    if task.workRevision != nil {
+                        Button { stateTask = task } label: {
+                            LabeledContent("状態", value: task.stateLabel)
+                        }
+                    } else {
+                        LabeledContent("状態", value: task.stateLabel)
+                    }
+                    if let owner = task.owner, !owner.isEmpty {
+                        LabeledContent("担当", value: owner)
+                    }
+                }
+                SavedTaskEditor(task: task, taxonomy: taxonomy) {
+                    await load()
+                    didSave()
+                }
+            }
+            if let error {
+                Text(error).foregroundStyle(.secondary)
+                Button("再読み込み") { Task { await load() } }
+            } else if task == nil {
+                ProgressView()
+            }
+        }
+        .sheet(item: $stateTask) { task in
+            TaskStateEditor(task: task) { _ in
+                await load()
+                didSave()
+            }
+        }
+        .navigationTitle("タスク詳細")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: taskID) { await load() }
+    }
+
+    private func load() async {
+        async let taskTaxonomy = ServerTasks.taxonomy()
+        do {
+            let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(taskID)")
+            guard current.id == taskID else { throw ServerTasks.Failure.invalidResponse }
+            task = current
+            taxonomy = try await taskTaxonomy
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
 struct SavedTaskEditor: View {
     let task: ServerTask
     let taxonomy: ServerTasks.Taxonomy?
