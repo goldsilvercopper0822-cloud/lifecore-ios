@@ -87,6 +87,11 @@ workflows:
               if (bundle_id != expected[name] or entitlement.get("get-task-allow", True)
                   or "group.com.yutakaueno.lifecore" not in app_groups):
                   raise SystemExit(f"Incorrect distribution profile: {name}")
+              if name == "LIFECORE iOS Push App Store":
+                  prefix = entitlement["application-identifier"].split(".", 1)[0]
+                  store = entitlement.get("com.apple.developer.ubiquity-kvstore-identifier")
+                  if store not in {f"{prefix}.{bundle_id}", f"{prefix}.*"}:
+                      raise SystemExit(f"{name}: regenerate the profile with the iCloud key-value store capability")
               found.add(name)
               print(f"{name}: verified")
           if found != expected.keys():
