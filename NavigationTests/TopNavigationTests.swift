@@ -41,6 +41,7 @@ final class TopNavigationTests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
         XCTAssertFalse(app.navigationBars["予定を移動"].exists)
+        XCTAssertFalse(app.navigationBars["予定"].exists)
     }
 
     @MainActor
@@ -80,6 +81,12 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["今の行動"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["native-home-task-42"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.webViews.count, 0)
+        app.buttons["native-home-complete-42"].tap()
+        let confirmation = app.buttons["native-home-confirm-completion"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["タスクを完了しますか？"].exists)
+        app.buttons["キャンセル"].tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
         let notices = app.buttons["native-home-inbox"]
         XCTAssertTrue(notices.exists)
         notices.tap()

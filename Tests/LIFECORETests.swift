@@ -301,14 +301,34 @@ final class LIFECORETests: XCTestCase {
         XCTAssertEqual(event.id, "occurrence")
     }
 
-    func testTodayTaskRegistrationDoesNotSetADeadline() throws {
-        var task = TaskItem(title: "今日の確認")
-        task.todayDay = "2026-12-03"
-        let encoded = try JSONEncoder().encode(ServerTasks.Draft(task))
-        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
-        XCTAssertEqual(payload["today_day"] as? String, "2026-12-03")
-        XCTAssertNil(payload["due_day"])
-        XCTAssertNil(payload["due_clock"])
+    func testQuickTaskPlanningDatesUseJapanDaysWithoutChangingTheDeadline() throws {
+        let reference = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-30T16:30:00Z"))
+        for (offset, expected) in [(0, "2026-12-31"), (1, "2027-01-01"), (4, "2027-01-04")] {
+            var task = TaskItem(title: "予定するタスク")
+            task.todayDay = TaskPlanning.plannedDay(after: offset, relativeTo: reference)
+            let encoded = try JSONEncoder().encode(ServerTasks.Draft(task))
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+            XCTAssertEqual(payload["today_day"] as? String, expected)
+            XCTAssertNil(payload["due_day"])
+            XCTAssertNil(payload["due_clock"])
+        }
+    }
+
+    func testCalendarDragScrollsAtBothEdgesAndRejectsDistantDrops() throws {
+        let viewport = CGRect(x: 100, y: 120, width: 300, height: 500)
+        let above = CGPoint(x: 180, y: 100)
+        let below = CGPoint(x: 180, y: 635)
+        let center = CGPoint(x: 180, y: 400)
+        let sidebar = CGPoint(x: 50, y: 120)
+        XCTAssertLessThan(CalendarDragEdge.scrollSpeed(at: above, in: viewport), 0)
+        XCTAssertGreaterThan(CalendarDragEdge.scrollSpeed(at: below, in: viewport), 0)
+        XCTAssertEqual(CalendarDragEdge.scrollSpeed(at: center, in: viewport), 0)
+        XCTAssertEqual(CalendarDragEdge.scrollSpeed(at: sidebar, in: viewport), 0)
+        XCTAssertEqual(CalendarDragEdge.dropPoint(at: above, in: viewport)?.y, viewport.minY)
+        let bottom = try XCTUnwrap(CalendarDragEdge.dropPoint(at: below, in: viewport))
+        XCTAssertTrue(viewport.contains(bottom))
+        XCTAssertNil(CalendarDragEdge.dropPoint(at: CGPoint(x: 180, y: 720), in: viewport))
+        XCTAssertNil(CalendarDragEdge.dropPoint(at: sidebar, in: viewport))
     }
 }
 

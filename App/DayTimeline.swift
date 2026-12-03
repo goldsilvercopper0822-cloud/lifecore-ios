@@ -62,6 +62,9 @@ struct DayTimeline: View {
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
     let updateDropSurface: (CalendarDropSurface) -> Void
+    let updateDropViewport: (CGRect) -> Void
+    let dragPoint: CGPoint?
+    let dragViewport: CGRect
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
     @Binding var zoom: CGFloat
@@ -157,14 +160,12 @@ struct DayTimeline: View {
                         ForEach(events) { event in
                             let width = planWidth / CGFloat(event.columns)
                             let height = CGFloat(event.end - event.start) / 60 * hourHeight
-                            Button { openEvent(event.item) } label: {
-                                CalendarEventCard(item: event.item, showsTime: height >= 42, tint: eventColor(event.item))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("予定の詳細を表示")
-                            .accessibilityIdentifier("calendar-event-" + event.item.id)
-                            .frame(width: max(1, width - 3), height: max(1, height - 2))
-                            .modifier(CalendarWorkDrag(item: event.item, previewDrag: previewDrag, finishDrag: finishDrag))
+                            CalendarEventCard(item: event.item, showsTime: height >= 42, tint: eventColor(event.item))
+                                .frame(width: max(1, width - 3), height: max(1, height - 2))
+                                .modifier(CalendarWorkDrag(item: event.item, openEvent: openEvent,
+                                                            previewDrag: previewDrag, finishDrag: finishDrag))
+                                .accessibilityHint("予定の詳細を表示")
+                                .accessibilityIdentifier("calendar-event-" + event.item.id)
                             .offset(x: gutter + 8 + CGFloat(event.column) * width,
                                     y: CGFloat(event.start) / 60 * hourHeight)
                         }
@@ -192,8 +193,10 @@ struct DayTimeline: View {
                 } place: { value, date in dropTask(value, date) })
                 .padding(.top, 6)
                 .padding(.trailing, 8)
-                .background(CalendarPinchAnchor(zoom: $zoom, swipePeriod: swipePeriod))
+                .background(CalendarPinchAnchor(zoom: $zoom, swipePeriod: swipePeriod,
+                                                            dragPoint: dragPoint, dragViewport: dragViewport))
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { updateDropViewport($0) }
             .accessibilityIdentifier("calendar-day-scroll")
         }
     }
@@ -239,36 +242,64 @@ struct CalendarEventCard: View {
     }
 }
 
-struct CalendarWorkDrag: ViewModifier {
+struct CalendarDragTarget: ViewModifier {
+    let title: String
+    let payload: String
+    let duration: TimeInterval
+    let open: () -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
+    let finishDrag: (String, CGPoint?) -> Void
     @GestureState private var moving = false
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { open() }
+            .gesture(
+                LongPressGesture(minimumDuration: 0.4)
+                    .sequenced(before: DragGesture(minimumDistance: 4, coordinateSpace: .global))
+                    .updating($moving) { value, moving, _ in
+                        if case .second(true, .some(_)) = value { moving = true }
+                    }
+                    .onChanged { value in
+                        if case .second(true, let drag?) = value {
+                            previewDrag(title, drag.location, duration)
+                        }
+                    }
+                    .exclusively(before: TapGesture())
+                    .onEnded { value in
+                        switch value {
+                        case .first(.second(true, let drag?)):
+                            finishDrag(payload, drag.location)
+                        case .second:
+                            open()
+                        default:
+                            previewDrag(title, nil, duration)
+                        }
+                    }
+            )
+            .onChange(of: moving) { _, moving in
+                if !moving { previewDrag(title, nil, duration) }
+            }
+    }
+}
+
+struct CalendarWorkDrag: ViewModifier {
     let item: ScheduleItem
+    let openEvent: (ScheduleItem) -> Void
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
 
     func body(content: Content) -> some View {
         if Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item) {
-            content.simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.4)
-                    .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                    .updating($moving) { value, moving, _ in
-                        if case .second(true, _) = value { moving = true }
-                    }
-                    .onChanged { value in
-                        if case .second(true, let drag) = value { previewDrag(item.title, drag?.location, item.end.timeIntervalSince(item.start)) }
-                    }
-                    .onEnded { value in
-                        if case .second(true, let drag) = value {
-                            finishDrag("lifecore-calendar-move:" + item.id, drag?.location)
-                        } else {
-                            previewDrag(item.title, nil, item.end.timeIntervalSince(item.start))
-                        }
-                    }
-            )
-            .onChange(of: moving) { _, moving in
-                if !moving { previewDrag(item.title, nil, item.end.timeIntervalSince(item.start)) }
-            }
+            content.modifier(CalendarDragTarget(title: item.title, payload: "lifecore-calendar-move:" + item.id,
+                duration: item.end.timeIntervalSince(item.start), open: { openEvent(item) },
+                previewDrag: previewDrag, finishDrag: finishDrag))
         } else {
-            content
+            Button { openEvent(item) } label: { content }
+                .buttonStyle(.plain)
         }
     }
 

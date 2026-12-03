@@ -33,6 +33,10 @@ enum TaskPlanning {
 
     static let defaultPlacementDuration: TimeInterval = 30 * 60
 
+    static func plannedDay(after days: Int, relativeTo reference: Date) -> String? {
+        JapanTime.calendar.date(byAdding: .day, value: days, to: reference).map(dayString)
+    }
+
     struct UnscheduledTask: Decodable, Identifiable, Hashable {
         let taskId: Int
         let summary: String

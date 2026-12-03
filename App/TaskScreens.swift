@@ -646,6 +646,7 @@ private struct TaskEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: TaskItem
     @State private var showDetails = true
+    @State private var planningReference = Date.now
     let taxonomy: ServerTasks.Taxonomy?
     let save: (TaskItem) -> Void
 
@@ -660,10 +661,19 @@ private struct TaskEditor: View {
             Form {
                 Section {
                     TextField("タスク名", text: $draft.title)
-                    Toggle("今日やる", isOn: Binding(
-                        get: { draft.todayDay == TaskPlanning.dayString(.now) },
-                        set: { draft.todayDay = $0 ? TaskPlanning.dayString(.now) : nil }
-                    ))
+                    Picker("やる日", selection: $draft.todayDay) {
+                        Text("未設定").tag(nil as String?)
+                        ForEach([0, 1, 4], id: \.self) { offset in
+                            let title = offset == 0 ? "今日やる" : offset == 1 ? "明日やる" : "4日後やる"
+                            Text(title).tag(TaskPlanning.plannedDay(after: offset, relativeTo: planningReference))
+                        }
+                        if let day = draft.todayDay,
+                           ![0, 1, 4].contains(where: { TaskPlanning.plannedDay(after: $0, relativeTo: planningReference) == day }) {
+                            Text(day).tag(Optional(day))
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("task-creation-planned-day")
                 }
                 if let id = draft.attachmentID, let capture = SharedCapture.read(id) {
                     Section("共有した内容") { CaptureContent(capture: capture) }

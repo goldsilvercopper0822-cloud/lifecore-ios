@@ -144,11 +144,13 @@ struct NativeHome: View {
         ScheduleItem.today(googleSchedule + plannerSchedule + localSchedule)
     }
     @State private var scheduleUnavailable = false
-    @State private var completion: HomeData.Task?
+    @State private var taskDetails: TaskDetails?
     @State private var todayTasks: [HomeData.Task] = []
     @State private var todayTasksError: String?
     @State private var todayTasksRequest = UUID()
     @StateObject private var taskChanges = ServerTaskListModel()
+
+    private struct TaskDetails: Identifiable { let id: Int }
 
     var body: some View {
         GeometryReader { viewport in
@@ -203,12 +205,24 @@ struct NativeHome: View {
                 pushRoute.notificationID = nil
             }
         }
-        .confirmationDialog("タスクを完了しますか？", isPresented: Binding(
-            get: { completion != nil }, set: { if !$0 { completion = nil } }
-        ), titleVisibility: .visible, presenting: completion) { task in
-            Button("完了にする") { complete(task) }
-        } message: { task in
-            ImportantTaskTitle(title: task.title, important: task.important == true)
+        .sheet(item: $taskDetails) { selection in
+            NavigationStack {
+                CalendarLinkedTaskEditor(taskID: selection.id) {
+                    Task {
+                        async let today: Void = refreshTodayTasks()
+                        await refreshSnapshot()
+                        await today
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる") { taskDetails = nil }
+                    }
+                }
+            }
+            .environment(\.timeZone, JapanTime.zone)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
 
     }
@@ -344,18 +358,13 @@ struct NativeHome: View {
 
     private func completableTaskRow(_ task: HomeData.Task) -> some View {
         HStack {
-            Button { completion = task } label: {
-                Image(systemName: "square").frame(width: 30, height: 36)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("完了にする")
-            .disabled(working)
+            HomeTaskCompletion(task: task, disabled: working) { complete(task) }
             taskRow(task)
         }
     }
 
     private func taskRow(_ task: HomeData.Task) -> some View {
-        Button { openTask(task.id) } label: {
+        Button { taskDetails = .init(id: task.id) } label: {
             HStack {
                 ImportantTaskTitle(title: task.title, important: task.important == true).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -546,6 +555,43 @@ struct NativeHome: View {
                 actionError = error.localizedDescription
             }
             await refreshSnapshot()
+        }
+    }
+}
+
+private struct HomeTaskCompletion: View {
+    let task: HomeData.Task
+    let disabled: Bool
+    let complete: () -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        Button { confirming = true } label: {
+            Image(systemName: "square")
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("完了にする")
+        .accessibilityIdentifier("native-home-complete-\(task.id)")
+        .disabled(disabled)
+        .popover(isPresented: $confirming, attachmentAnchor: .rect(.bounds)) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("タスクを完了しますか？").font(.headline)
+                ImportantTaskTitle(title: task.title, important: task.important == true)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("完了にする") {
+                    confirming = false
+                    complete()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(disabled)
+                .accessibilityIdentifier("native-home-confirm-completion")
+                Button("キャンセル") { confirming = false }
+            }
+            .padding(16)
+            .frame(idealWidth: 240, maxWidth: 280, alignment: .leading)
+            .presentationCompactAdaptation(.popover)
         }
     }
 }

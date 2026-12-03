@@ -40,6 +40,7 @@ struct DayCalendar: View {
     @State private var completingTask = false
     @State private var completionError: String?
     @State private var dropSurface: CalendarDropSurface?
+    @State private var dropViewport = CGRect.null
     @State private var contentWidth: CGFloat = 0
     @State private var inspectedEvent: ScheduleItem?
     @State private var displayedEvent: ScheduleItem?
@@ -183,18 +184,18 @@ struct DayCalendar: View {
                 case .day:
                     DayTimeline(day: day, items: events, actuals: showWorkActuals ? actuals : nil, openEvent: inspect,
                                 dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
+                                updateDropViewport: { dropViewport = $0 }, dragPoint: dragPosition, dragViewport: dropViewport,
                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) }, swipePeriod: stepPeriod)
                         .id(day)
-                        .scrollDisabled(dragPosition != nil)
                         .frame(maxHeight: .infinity)
                 case .week:
                     WeekTimeline(days: weekDays, selected: day,
                                  items: calendarEvents, actuals: showWorkActuals ? actuals : nil,
                                  openDay: { day = $0; display = .day },
                                  openEvent: inspect, dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
+                                 updateDropViewport: { dropViewport = $0 }, dragPoint: dragPosition, dragViewport: dropViewport,
                                  previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) }, swipePeriod: stepPeriod)
                         .id(period.start)
-                        .scrollDisabled(dragPosition != nil)
                         .frame(maxHeight: .infinity)
                 case .month:
                     monthCalendar.simultaneousGesture(periodSwipe)
@@ -227,7 +228,8 @@ struct DayCalendar: View {
             GeometryReader { proxy in
                 if let point = dragPosition {
                     let origin = proxy.frame(in: .global).origin
-                    if let surface = dropSurface, let start = surface.date(at: point),
+                    let destination = dropDate(at: point)
+                    if let surface = dropSurface, let start = destination,
                        let column = surface.days.firstIndex(where: { JapanTime.calendar.isDate($0, inSameDayAs: start) }) {
                         let elapsed = start.timeIntervalSince(surface.days[column])
                         let height = min(dragDuration, 86400 - elapsed) / 3600 * surface.hourHeight
@@ -240,7 +242,7 @@ struct DayCalendar: View {
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(dragTitle).lineLimit(1)
-                        Text(dropSurface?.date(at: point).map { dateAndTime($0) + "〜" + JapanTime.clock($0.addingTimeInterval(dragDuration)) } ?? "時間枠へ移動")
+                        Text(destination.map { dateAndTime($0) + "〜" + JapanTime.clock($0.addingTimeInterval(dragDuration)) } ?? "時間枠へ移動")
                             .font(.caption)
                     }
                     .font(.subheadline.weight(.semibold))
@@ -446,34 +448,22 @@ struct DayCalendar: View {
                     Text("未配置のタスクはありません").foregroundStyle(.secondary)
                 }
                 ForEach(taskFeed?.unscheduled ?? []) { task in
-                    Button { choose(task) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
-                            if let category = task.category, !category.isEmpty {
-                                Label(category, systemImage: "circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(categoryTint(category))
-                            }
-                            if let deadline = task.deadlineDate {
-                                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
-                            }
+                    VStack(alignment: .leading, spacing: 4) {
+                        ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
+                        if let category = task.category, !category.isEmpty {
+                            Label(category, systemImage: "circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(categoryTint(category))
                         }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+                        if let deadline = task.deadlineDate {
+                            Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .modifier(CalendarDragTarget(title: task.summary, payload: "lifecore-calendar-new:\(task.id)",
+                        duration: TaskPlanning.defaultPlacementDuration, open: { choose(task) },
+                        previewDrag: previewDrag, finishDrag: finishDrag))
                     .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
-                    .simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.4)
-                            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-                            .onChanged { value in
-                                if case .second(true, let drag) = value { previewDrag(task.summary, drag?.location, duration: TaskPlanning.defaultPlacementDuration) }
-                            }
-                            .onEnded { value in
-                                guard case .second(true, let drag) = value else { dragPosition = nil; return }
-                                finishDrag("lifecore-calendar-new:\(task.id)", drag?.location)
-                            }
-                    )
                     .swipeActions(edge: .leading, allowsFullSwipe: false) {
                         Button("完了", systemImage: "checkmark") { completeCalendarTask(task) }
                             .tint(.green)
@@ -535,9 +525,16 @@ struct DayCalendar: View {
         dragPosition = point
     }
 
+    private func dropDate(at point: CGPoint) -> Date? {
+        guard let surface = dropSurface else { return nil }
+        let visibleGrid = dropViewport.intersection(surface.frame)
+        guard let adjustedPoint = CalendarDragEdge.dropPoint(at: point, in: visibleGrid) else { return nil }
+        return surface.date(at: adjustedPoint)
+    }
+
     private func finishDrag(_ value: String, _ point: CGPoint?) {
         dragPosition = nil
-        guard let point, let date = dropSurface?.date(at: point) else { return }
+        guard let point, let date = dropDate(at: point) else { return }
         _ = placeDroppedTask(value, on: date)
     }
 
@@ -1232,7 +1229,7 @@ struct SchedulePlacement: View {
                 DatePicker("開始", selection: Binding(get: { start }, set: moveStart))
                 DatePicker("終了", selection: $end)
             }
-            .disabled(allowsRescheduling && detail == nil)
+            .disabled(saving || (allowsRescheduling && detail == nil))
             Section("空き時間の候補") {
                 if availabilityDay != day || availability == nil && !availabilityFailed {
                     ProgressView("予定を確認中")
@@ -1247,9 +1244,10 @@ struct SchedulePlacement: View {
                     }
                     ForEach(suggestions, id: \.self) { slot in
                         Button(JapanTime.clock(slot) + "〜" + JapanTime.clock(slot.addingTimeInterval(duration))) {
-                            moveStart(to: slot)
+                            Task { await save(at: slot) }
                         }
-                        .disabled(saving)
+                        .accessibilityHint("この時間で予定を保存")
+                        .disabled(saving || detail.map { canSave($0) } != true || end <= start)
                     }
                 }
             }
@@ -1309,7 +1307,8 @@ struct SchedulePlacement: View {
             async let planner = TaskPlanning.plannerEvents(in: interval)
             let (googleItems, localFeed, plannerItems) = try await (google, local, planner)
             try Task.checkCancellation()
-            availability = (googleItems ?? []) + plannerItems + localFeed.items.filter { !$0.marker }.compactMap(\.item)
+            let localItems = localFeed.items.filter { !$0.marker && $0.taskId != task.id }.compactMap(\.item)
+            availability = (googleItems ?? []) + plannerItems + localItems
         } catch {
             if !Task.isCancelled { availabilityFailed = true }
         }
@@ -1352,14 +1351,15 @@ struct SchedulePlacement: View {
             && CalendarConnection.Boundary(date: nil, dateTime: detail.scheduleEndAt).parsed() == original.end
     }
 
-    private func save() async {
-        guard !saving, let detail, canSave(detail) else { return }
+    private func save(at candidate: Date? = nil) async {
+        guard !saving, let detail, canSave(detail), end > start else { return }
+        let date = candidate ?? start
+        let finish = candidate.map { $0.addingTimeInterval(end.timeIntervalSince(start)) } ?? end
         saving = true
         error = nil
-        let date = start
         defer { saving = false }
         do {
-            let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: date, end: end)
+            let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: date, end: finish)
             try await TaskPlanning.schedule(task.id, update: update)
             didSave(date)
         } catch let failure as ServerTasks.Failure {

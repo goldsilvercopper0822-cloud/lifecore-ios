@@ -11,6 +11,9 @@ struct WeekTimeline: View {
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
     let updateDropSurface: (CalendarDropSurface) -> Void
+    let updateDropViewport: (CGRect) -> Void
+    let dragPoint: CGPoint?
+    let dragViewport: CGRect
     let previewDrag: (String, CGPoint?, TimeInterval) -> Void
     let finishDrag: (String, CGPoint?) -> Void
     @Binding var zoom: CGFloat
@@ -37,8 +40,11 @@ struct WeekTimeline: View {
                 ScrollViewReader { scroll in
                     ScrollView {
                         grid(columns, gutter: gutter, width: width)
-                            .background(CalendarPinchAnchor(zoom: $zoom, swipePeriod: swipePeriod))
+                            .background(CalendarPinchAnchor(zoom: $zoom, swipePeriod: swipePeriod,
+                                                            dragPoint: dragPoint, dragViewport: dragViewport))
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { updateDropViewport($0) }
+                    .accessibilityIdentifier("calendar-week-scroll")
                     .onChange(of: firstHour, initial: true) { _, hour in
                         scroll.scrollTo(hour, anchor: .top)
                     }
@@ -165,14 +171,12 @@ struct WeekTimeline: View {
                         ForEach(column.timed) { event in
                             let lane = (actuals == nil ? width : width / 2) / CGFloat(event.columns)
                             let height = CGFloat(event.end - event.start) / 60 * hourHeight
-                            Button { openEvent(event.item) } label: {
-                                CalendarEventCard(item: event.item, showsTime: height >= 42 && lane >= 52, compact: true, tint: eventColor(event.item))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("予定の詳細を表示")
-                            .accessibilityIdentifier("week-event-" + event.item.id)
-                            .frame(width: max(1, lane - 2), height: max(1, height - 2))
-                            .modifier(CalendarWorkDrag(item: event.item, previewDrag: previewDrag, finishDrag: finishDrag))
+                            CalendarEventCard(item: event.item, showsTime: height >= 42 && lane >= 52, compact: true, tint: eventColor(event.item))
+                                .frame(width: max(1, lane - 2), height: max(1, height - 2))
+                                .modifier(CalendarWorkDrag(item: event.item, openEvent: openEvent,
+                                                            previewDrag: previewDrag, finishDrag: finishDrag))
+                                .accessibilityHint("予定の詳細を表示")
+                                .accessibilityIdentifier("week-event-" + event.item.id)
                             .offset(x: 1 + CGFloat(event.column) * lane, y: CGFloat(event.start) / 60 * hourHeight)
                         }
                         if let actuals {

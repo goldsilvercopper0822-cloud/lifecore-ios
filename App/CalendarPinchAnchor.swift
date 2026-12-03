@@ -1,10 +1,39 @@
 import SwiftUI
 import UIKit
 
-/// Keeps the time below the initial midpoint of a pinch at the same screen position.
+enum CalendarDragEdge {
+    private static let margin: CGFloat = 48
+    private static let maxSpeed: CGFloat = 640
+
+    static func scrollSpeed(at point: CGPoint, in viewport: CGRect) -> CGFloat {
+        guard containsHorizontally(point, in: viewport) else { return 0 }
+        let band = min(margin, viewport.height / 2)
+        if point.y < viewport.minY + band {
+            return -maxSpeed * min(1, (viewport.minY + band - point.y) / band)
+        }
+        if point.y > viewport.maxY - band {
+            return maxSpeed * min(1, (point.y - viewport.maxY + band) / band)
+        }
+        return 0
+    }
+
+    static func dropPoint(at point: CGPoint, in viewport: CGRect) -> CGPoint? {
+        guard containsHorizontally(point, in: viewport),
+              point.y >= viewport.minY - margin, point.y <= viewport.maxY + margin else { return nil }
+        return CGPoint(x: point.x, y: min(max(point.y, viewport.minY), viewport.maxY.nextDown))
+    }
+
+    private static func containsHorizontally(_ point: CGPoint, in viewport: CGRect) -> Bool {
+        viewport.width > 0 && viewport.height > 0 && point.x >= viewport.minX && point.x < viewport.maxX
+    }
+}
+
+/// Keeps the pinch anchored and scrolls the timeline when an active drag reaches its edges.
 struct CalendarPinchAnchor: UIViewRepresentable {
     @Binding var zoom: CGFloat
     let swipePeriod: (Int) -> Void
+    let dragPoint: CGPoint?
+    let dragViewport: CGRect
 
     func makeUIView(context: Context) -> AnchorView {
         let view = AnchorView()
@@ -18,6 +47,7 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         view.swipePeriod = swipePeriod
         view.connect()
         view.layout(for: zoom)
+        view.updateDragPoint(dragPoint, in: dragViewport)
     }
 
     static func dismantleUIView(_ view: AnchorView, coordinator: ()) {
@@ -39,6 +69,10 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         private var start: Pinch?
         private var target: (zoom: CGFloat, offset: CGFloat)?
         private var currentZoom: CGFloat = 1
+        private var dragPoint: CGPoint?
+        private var dragViewport = CGRect.null
+        private var dragDisplayLink: CADisplayLink?
+        private var previousPanEnabled: Bool?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -63,6 +97,7 @@ struct CalendarPinchAnchor: UIViewRepresentable {
                         scroll.addGestureRecognizer(swipe)
                         periodSwipes.append(swipe)
                     }
+                    updateDragPoint(dragPoint, in: dragViewport)
                     return
                 }
                 ancestor = view.superview
@@ -70,6 +105,7 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         }
 
         func disconnect() {
+            endDragScroll()
             if let gesture { scrollView?.removeGestureRecognizer(gesture) }
             gesture = nil
             for swipe in periodSwipes { scrollView?.removeGestureRecognizer(swipe) }
@@ -77,6 +113,42 @@ struct CalendarPinchAnchor: UIViewRepresentable {
             scrollView = nil
             start = nil
             target = nil
+        }
+
+        func updateDragPoint(_ point: CGPoint?, in viewport: CGRect) {
+            dragPoint = point
+            dragViewport = viewport
+            guard point != nil, let scroll = scrollView else {
+                endDragScroll()
+                return
+            }
+            guard dragDisplayLink == nil else { return }
+            start = nil
+            target = nil
+            previousPanEnabled = scroll.panGestureRecognizer.isEnabled
+            scroll.panGestureRecognizer.isEnabled = false
+            let link = CADisplayLink(target: self, selector: #selector(scrollAtDragEdge(_:)))
+            dragDisplayLink = link
+            link.add(to: .main, forMode: .common)
+        }
+
+        private func endDragScroll() {
+            dragDisplayLink?.invalidate()
+            dragDisplayLink = nil
+            if let previousPanEnabled { scrollView?.panGestureRecognizer.isEnabled = previousPanEnabled }
+            previousPanEnabled = nil
+        }
+
+        @objc private func scrollAtDragEdge(_ link: CADisplayLink) {
+            guard let scroll = scrollView, let dragPoint else { return }
+            let speed = CalendarDragEdge.scrollSpeed(at: dragPoint, in: dragViewport)
+            guard speed != 0 else { return }
+            let minY = -scroll.adjustedContentInset.top
+            let maxY = max(minY, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            let elapsed = CGFloat(link.targetTimestamp - link.timestamp)
+            let y = min(maxY, max(minY, scroll.contentOffset.y + speed * elapsed))
+            guard y != scroll.contentOffset.y else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
         }
 
         func layout(for zoom: CGFloat) {
@@ -101,11 +173,12 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         }
 
         @objc private func didSwipe(_ swipe: UISwipeGestureRecognizer) {
+            guard dragPoint == nil else { return }
             swipePeriod?(swipe.direction == .left ? 1 : -1)
         }
 
         @objc private func didPinch(_ gesture: UIPinchGestureRecognizer) {
-            guard let scroll = scrollView else { return }
+            guard dragPoint == nil, let scroll = scrollView else { return }
             switch gesture.state {
             case .began:
                 let viewportY = gesture.location(in: scroll).y - scroll.bounds.minY
