@@ -58,6 +58,7 @@ struct DayCalendar: View {
         let task: TaskPlanning.UnscheduledTask
         let start: Date
         let original: ScheduleItem?
+        var allowsRescheduling = false
     }
 
     private var usesInspector: Bool { usesTaskColumn && contentWidth >= 820 }
@@ -281,9 +282,16 @@ struct DayCalendar: View {
         .task(id: active ? period : nil) {
             if active { await load(period, reset: true) }
         }
+        .task(id: active && (showTasks || (usesTaskColumn && showTaskColumn))) {
+            guard active, showTasks || (usesTaskColumn && showTaskColumn) else { return }
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" { return }
+            #endif
+            await taskChanges.refresh(.open)
+        }
         .sheet(isPresented: $showTasks) {
-            CalendarTaskSheet(day: day, tasks: taskFeed?.unscheduled ?? [],
-                              total: taskFeed?.unscheduledCount ?? 0, loading: loading,
+            CalendarTaskSheet(day: day, tasks: taskFeed?.unscheduled ?? [], taskList: taskChanges,
+                              loading: loading,
                               error: taskFeed == nil ? localError : nil,
                               completionError: completionError, completing: completingTask,
                               complete: completeCalendarTask) { savedDate in
@@ -302,7 +310,8 @@ struct DayCalendar: View {
         .sheet(item: $placement) { selection in
             NavigationStack {
                 SchedulePlacement(task: selection.task, day: selection.start,
-                                  proposedStart: selection.start, original: selection.original) { date in
+                                  proposedStart: selection.start, original: selection.original,
+                                  allowsRescheduling: selection.allowsRescheduling) { date in
                     placement = nil
                     refreshAfterSave(date)
                 }
@@ -471,6 +480,10 @@ struct DayCalendar: View {
                             .disabled(completingTask || dropInProgress)
                     }
                 }
+                CalendarAdditionalTaskRows(model: taskChanges, unplaced: taskFeed?.unscheduled ?? [],
+                                           completing: completingTask || dropInProgress,
+                                           choose: { choose($0, allowsRescheduling: true) },
+                                           complete: completeCalendarTask)
             }
             .listStyle(.plain)
         }
@@ -484,8 +497,9 @@ struct DayCalendar: View {
         return palette[index]
     }
 
-    private func choose(_ task: TaskPlanning.UnscheduledTask) {
-        placement = .init(task: task, start: day.addingTimeInterval(9 * 3600), original: nil)
+    private func choose(_ task: TaskPlanning.UnscheduledTask, allowsRescheduling: Bool = false) {
+        placement = .init(task: task, start: day.addingTimeInterval(9 * 3600), original: nil,
+                          allowsRescheduling: allowsRescheduling)
     }
 
     private func completeCalendarTask(_ task: TaskPlanning.UnscheduledTask) {
@@ -1082,10 +1096,50 @@ struct DayCalendar: View {
     }
 }
 
+private struct CalendarAdditionalTaskRows: View {
+    @ObservedObject var model: ServerTaskListModel
+    let unplaced: [TaskPlanning.UnscheduledTask]
+    let completing: Bool
+    let choose: (TaskPlanning.UnscheduledTask) -> Void
+    let complete: (TaskPlanning.UnscheduledTask) -> Void
+
+    var body: some View {
+        let page = model.page(for: .open)
+        let tasks = TaskPlanning.additionalCalendarTasks(page.tasks, excluding: unplaced)
+        if !tasks.isEmpty || page.loading || page.message != nil || page.nextOffset != nil {
+            Section("一覧のその他のタスク") {
+                ForEach(tasks) { task in
+                    Button { choose(task) } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ImportantTaskTitle(title: task.summary, important: task.priority == "高")
+                                .foregroundStyle(.primary)
+                            if let deadline = task.deadlineDate {
+                                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                        Button("完了", systemImage: "checkmark") { complete(task) }
+                            .tint(.green)
+                            .disabled(completing)
+                    }
+                }
+                if page.loading {
+                    ProgressView("一覧のタスクを取得中")
+                } else if page.message != nil {
+                    Button("一覧のタスクを再読み込み") { Task { await model.refresh(.open) } }
+                } else if page.nextOffset != nil {
+                    Button("さらに表示") { Task { await model.loadMore(.open) } }
+                }
+            }
+        }
+    }
+}
+
 private struct CalendarTaskSheet: View {
     let day: Date
     let tasks: [TaskPlanning.UnscheduledTask]
-    let total: Int
+    @ObservedObject var taskList: ServerTaskListModel
     let loading: Bool
     let error: String?
     let completionError: String?
@@ -1094,7 +1148,12 @@ private struct CalendarTaskSheet: View {
     let didSave: (Date) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var selectedTask: TaskPlanning.UnscheduledTask?
+    @State private var selection: Selection?
+
+    private struct Selection: Hashable {
+        let task: TaskPlanning.UnscheduledTask
+        var allowsRescheduling = false
+    }
 
     var body: some View {
         NavigationStack {
@@ -1105,7 +1164,7 @@ private struct CalendarTaskSheet: View {
                 else if tasks.isEmpty { Text("予定に入れていないタスクはありません").foregroundStyle(.secondary) }
                 ForEach(tasks) { task in
                     Button {
-                        selectedTask = task
+                        selection = .init(task: task)
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
@@ -1120,15 +1179,14 @@ private struct CalendarTaskSheet: View {
                             .disabled(completing)
                     }
                 }
-                if total > tasks.count {
-                    Text("未配置 \(total)件のうち、先頭\(tasks.count)件を表示しています。").font(.footnote)
-                }
+                CalendarAdditionalTaskRows(model: taskList, unplaced: tasks, completing: completing,
+                                           choose: { selection = .init(task: $0, allowsRescheduling: true) },
+                                           complete: complete)
             }
             .navigationTitle("やること")
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(item: $selectedTask) { task in
-                // Fetch the schedule revision before the user confirms a change.
-                SchedulePlacement(task: task, day: day) { start in
+            .navigationDestination(item: $selection) { selected in
+                SchedulePlacement(task: selected.task, day: day, allowsRescheduling: selected.allowsRescheduling) { start in
                     didSave(start)
                     dismiss()
                 }
@@ -1143,6 +1201,7 @@ private struct CalendarTaskSheet: View {
 struct SchedulePlacement: View {
     let task: TaskPlanning.UnscheduledTask
     let original: ScheduleItem?
+    let allowsRescheduling: Bool
     let didSave: (Date) -> Void
 
     @State private var start: Date
@@ -1155,9 +1214,10 @@ struct SchedulePlacement: View {
     @State private var availabilityFailed = false
 
     init(task: TaskPlanning.UnscheduledTask, day: Date, proposedStart: Date? = nil,
-         original: ScheduleItem? = nil, didSave: @escaping (Date) -> Void) {
+         original: ScheduleItem? = nil, allowsRescheduling: Bool = false, didSave: @escaping (Date) -> Void) {
         self.task = task
         self.original = original
+        self.allowsRescheduling = allowsRescheduling
         self.didSave = didSave
         let start = proposedStart ?? JapanTime.calendar.date(byAdding: .hour, value: 9, to: day) ?? day
         _start = State(initialValue: start)
@@ -1172,6 +1232,7 @@ struct SchedulePlacement: View {
                 DatePicker("開始", selection: Binding(get: { start }, set: moveStart))
                 DatePicker("終了", selection: $end)
             }
+            .disabled(allowsRescheduling && detail == nil)
             Section("空き時間の候補") {
                 if availabilityDay != day || availability == nil && !availabilityFailed {
                     ProgressView("予定を確認中")
@@ -1195,7 +1256,7 @@ struct SchedulePlacement: View {
             if let error { Text(error).foregroundStyle(.secondary) }
             if saving { ProgressView("保存中") }
             else if detail == nil, error == nil { ProgressView("タスクを取得中") }
-            Button(original == nil ? "予定に入れる" : "変更を保存") { Task { await save() } }
+            Button(original != nil || detail?.canSchedule == false ? "変更を保存" : "予定に入れる") { Task { await save() } }
                 .accessibilityIdentifier("calendar-placement-save")
                 .disabled(saving || detail.map { canSave($0) } != true || end <= start)
         }
@@ -1208,7 +1269,14 @@ struct SchedulePlacement: View {
             do {
                 let loaded = try await TaskPlanning.detail(task.id)
                 guard canSave(loaded) else { throw TaskPlanning.PlanningFailure.taskUpdated }
-                if !Task.isCancelled { detail = loaded }
+                try Task.checkCancellation()
+                if allowsRescheduling, loaded.scheduleMode == "timed",
+                   let currentStart = CalendarConnection.Boundary(date: nil, dateTime: loaded.scheduleAt).parsed(),
+                   let currentEnd = CalendarConnection.Boundary(date: nil, dateTime: loaded.scheduleEndAt).parsed(),
+                   currentEnd > currentStart {
+                    end = start.addingTimeInterval(currentEnd.timeIntervalSince(currentStart))
+                }
+                detail = loaded
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
             }
@@ -1270,11 +1338,15 @@ struct SchedulePlacement: View {
     }
 
     private func canSave(_ detail: TaskPlanning.Detail) -> Bool {
-        Self.canSave(detail, original: original)
+        Self.canSave(detail, original: original, allowsRescheduling: allowsRescheduling)
     }
 
-    static func canSave(_ detail: TaskPlanning.Detail, original: ScheduleItem?) -> Bool {
-        guard let original else { return detail.canSchedule }
+    static func canSave(_ detail: TaskPlanning.Detail, original: ScheduleItem?, allowsRescheduling: Bool = false) -> Bool {
+        guard let original else {
+            if detail.canSchedule { return true }
+            return allowsRescheduling && detail.approved && detail.effectiveWorkState != "completed"
+                && ["all_day", "timed"].contains(detail.scheduleMode)
+        }
         return detail.approved && detail.effectiveWorkState != "completed" && detail.scheduleMode == "timed"
             && CalendarConnection.Boundary(date: nil, dateTime: detail.scheduleAt).parsed() == original.start
             && CalendarConnection.Boundary(date: nil, dateTime: detail.scheduleEndAt).parsed() == original.end

@@ -3,6 +3,39 @@ import WebKit
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    func testCalendarTaskPickerIncludesOpenListTasksWithoutDuplicates() throws {
+        let unplaced = TaskPlanning.UnscheduledTask(taskId: 1, summary: "未配置", deadlineDate: nil)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let data = Data("""
+        [
+          {"id":1,"title":"未配置","effective_work_state":"not_started"},
+          {"id":2,"title":"予定済み","effective_work_state":"in_progress","priority":"高","due_day":"2026-12-04"},
+          {"id":2,"title":"予定済み","effective_work_state":"in_progress"},
+          {"id":3,"title":"完了済み","effective_work_state":"completed"}
+        ]
+        """.utf8)
+        let tasks = try decoder.decode([ServerTask].self, from: data)
+        let additional = TaskPlanning.additionalCalendarTasks(tasks, excluding: [unplaced])
+        XCTAssertEqual(additional.map(\.id), [2])
+        XCTAssertEqual(additional.first?.priority, "高")
+        XCTAssertEqual(additional.first?.deadlineDate, "2026-12-04")
+    }
+
+    @MainActor
+    func testCalendarReschedulingRequiresAnExplicitEntryPoint() {
+        let scheduled = TaskPlanning.Detail(id: 1, approved: true, effectiveWorkState: "in_progress",
+                                            scheduleMode: "timed", scheduleRevision: 2,
+                                            scheduleAt: "2026-12-04T09:00:00+09:00",
+                                            scheduleEndAt: "2026-12-04T10:00:00+09:00")
+        let completed = TaskPlanning.Detail(id: 2, approved: true, effectiveWorkState: "completed",
+                                            scheduleMode: "all_day", scheduleRevision: 2,
+                                            scheduleAt: nil, scheduleEndAt: nil)
+        XCTAssertFalse(SchedulePlacement.canSave(scheduled, original: nil))
+        XCTAssertTrue(SchedulePlacement.canSave(scheduled, original: nil, allowsRescheduling: true))
+        XCTAssertFalse(SchedulePlacement.canSave(completed, original: nil, allowsRescheduling: true))
+    }
+
     @MainActor
     func testGoalSyncPreservesBothDevicesReportsAndUsesTheLatestCriteria() throws {
         let sharedReport = GoalReportsScreen.Report(day: "2026-11-26", isPlan: false,

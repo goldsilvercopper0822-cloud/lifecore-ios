@@ -116,7 +116,7 @@ final class TopNavigationTests: XCTestCase {
         start.press(forDuration: 0.85)
         XCTAssertTrue(editor.waitForExistence(timeout: 5), "A stationary press on the empty slot should open the editor")
         editor.buttons["キャンセル"].tap()
-        XCTAssertFalse(editor.exists)
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5), "The editor should close before the next swipe")
         // A tall iPad can open with midnight already visible at the bottom of the viewport.
         // Move toward earlier hours first so both directions have content to scroll into.
         let initialY = hour.frame.midY

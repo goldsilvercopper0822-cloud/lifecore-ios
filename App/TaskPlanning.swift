@@ -44,6 +44,15 @@ enum TaskPlanning {
         var id: Int { taskId }
     }
 
+    static func additionalCalendarTasks(_ tasks: [ServerTask], excluding unplaced: [UnscheduledTask]) -> [UnscheduledTask] {
+        var seen = Set(unplaced.map(\.id))
+        return tasks.compactMap { task in
+            guard !task.completed, seen.insert(task.id).inserted else { return nil }
+            return UnscheduledTask(taskId: task.id, summary: task.title, deadlineDate: task.dueDay,
+                                   category: task.category, priority: task.priority)
+        }
+    }
+
     struct DayFeed: Decodable {
         struct Event: Decodable {
             let id: String
