@@ -86,7 +86,10 @@ struct DayTimeline: View {
                     HStack {
                         Text("終日").font(.caption).foregroundStyle(.secondary)
                         ForEach(allDay) { item in
-                            Button(item.calendarTitle) { openEvent(item) }
+                            Button { openEvent(item) } label: {
+                                ImportantTaskTitle(title: item.calendarDisplayTitle, important: item.calendarImportant,
+                                                   completed: item.taskCompleted == true)
+                            }
                                 .font(.caption)
                                 .buttonStyle(.bordered)
                                 .tint(eventColor(item))
@@ -226,7 +229,9 @@ struct CalendarEventCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ImportantTaskTitle(title: item.calendarTitle, important: item.taskImportant == true).font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
+            ImportantTaskTitle(title: item.calendarDisplayTitle, important: item.calendarImportant,
+                               completed: item.taskCompleted == true)
+                .font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
             if showsTime {
                 Text(item.timeLabel).font(.caption2).foregroundStyle(.secondary)
             }
@@ -293,7 +298,7 @@ struct CalendarWorkDrag: ViewModifier {
     let finishDrag: (String, CGPoint?) -> Void
 
     func body(content: Content) -> some View {
-        if Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item) {
+        if item.taskCompleted != true && (Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item)) {
             content.modifier(CalendarDragTarget(title: item.title, payload: "lifecore-calendar-move:" + item.id,
                 duration: item.end.timeIntervalSince(item.start), open: { openEvent(item) },
                 previewDrag: previewDrag, finishDrag: finishDrag))

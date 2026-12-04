@@ -12,6 +12,9 @@ struct ServerTask: Decodable, Identifiable, Hashable {
     let description: String?
     let workRevision: Int?
     let category: String?
+    var scheduleDay: String? = nil
+    var scheduleEndDay: String? = nil
+    var scheduleEndAt: String? = nil
 
     var important: Bool { priority == "高" }
     var completed: Bool { effectiveWorkState == "completed" }

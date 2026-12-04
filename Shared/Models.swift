@@ -16,6 +16,8 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     var taskCategory: String? = nil
     var isDeadline: Bool? = nil
     var fixedPlannerEdit: FixedPlannerEdit? = nil
+    var taskCompleted: Bool? = nil
+    var fixedPlannerTitleEdit: FixedPlannerEdit? = nil
 
     struct FixedPlannerEdit: Codable, Equatable {
         let revision: Int
@@ -33,7 +35,14 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
             }
     }
 
+    var calendarImportant: Bool { taskImportant == true || title.hasPrefix("【重要】") }
+
     var calendarTitle: String { isDeadline == true ? "期限｜" + title : title }
+
+    var calendarDisplayTitle: String {
+        let displayTitle = title.hasPrefix("【重要】") ? String(title.dropFirst(4)).trimmingCharacters(in: .whitespaces) : title
+        return isDeadline == true ? "期限｜" + displayTitle : displayTitle
+    }
 
     var timeLabel: String { allDay ? "終日" : JapanTime.clock(start) }
 }

@@ -4,6 +4,7 @@ struct CalendarTaskNameEditor: View {
     let taskID: Int
     let title: String
     let important: Bool
+    var completed = false
     let didSave: () -> Void
 
     @State private var snapshot: SavedTaskEditor.Snapshot?
@@ -20,7 +21,7 @@ struct CalendarTaskNameEditor: View {
             Task { await begin() }
         } label: {
             HStack {
-                ImportantTaskTitle(title: savedTitle ?? title, important: important).font(.headline)
+                ImportantTaskTitle(title: savedTitle ?? title, important: important, completed: completed).font(.headline)
                 Spacer()
                 if busy { ProgressView() }
                 else { Image(systemName: "pencil").foregroundStyle(.secondary) }

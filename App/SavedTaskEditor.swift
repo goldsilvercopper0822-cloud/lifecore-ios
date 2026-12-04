@@ -406,9 +406,18 @@ struct SavedTaskEditor: View {
 struct ImportantTaskTitle: View {
     let title: String
     let important: Bool
+    var completed = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if completed {
+                Text("完了")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 3)
+                    .background(.gray.opacity(0.2), in: RoundedRectangle(cornerRadius: 3))
+                    .fixedSize()
+            }
             if important {
                 Text("重要")
                     .font(.caption2.weight(.bold))

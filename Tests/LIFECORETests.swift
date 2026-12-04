@@ -16,10 +16,48 @@ final class LIFECORETests: XCTestCase {
         ]
         """.utf8)
         let tasks = try decoder.decode([ServerTask].self, from: data)
-        let additional = TaskPlanning.additionalCalendarTasks(tasks, excluding: [unplaced])
+        let additional = TaskPlanning.additionalCalendarTasks(tasks, excluding: [unplaced.id])
         XCTAssertEqual(additional.map(\.id), [2])
         XCTAssertEqual(additional.first?.priority, "高")
         XCTAssertEqual(additional.first?.deadlineDate, "2026-12-04")
+    }
+
+    func testCalendarPickerReturnsAnUnfinishedTaskAtTheEndOfItsScheduledTime() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let event = try decoder.decode(TaskPlanning.DayFeed.Event.self, from: Data("""
+        {"id":"work-27","summary":"【重要】確認","start":{"dateTime":"2026-12-04T15:00:00+09:00"},
+         "end":{"dateTime":"2026-12-04T15:30:00+09:00"},"marker":false,"task_id":27,"completed":false}
+        """.utf8))
+        let item = try XCTUnwrap(event.item)
+        var deadline = item
+        deadline.isDeadline = true
+        let ends = TaskPlanning.calendarScheduleEnds(tasks: [], events: [item, deadline], saved: [:])
+        XCTAssertTrue(TaskPlanning.hiddenCalendarTasks(ends: ends, completed: [], at: item.start).contains(27))
+        let atEnd = TaskPlanning.hiddenCalendarTasks(ends: ends, completed: [], at: item.end)
+        XCTAssertEqual(TaskPlanning.additionalCalendarTasks([], pastEvents: [event, event], excluding: atEnd).map(\.id), [27])
+        let completed = TaskPlanning.hiddenCalendarTasks(ends: ends, completed: [27], at: item.end)
+        XCTAssertTrue(TaskPlanning.additionalCalendarTasks([], pastEvents: [event], excluding: completed).isEmpty)
+        XCTAssertEqual(item.taskCompleted, false)
+        var finished = event
+        finished.completed = true
+        XCTAssertEqual(finished.item?.taskCompleted, true)
+        XCTAssertTrue(item.calendarImportant)
+        XCTAssertEqual(item.calendarDisplayTitle, "確認")
+        XCTAssertEqual(item.calendarTitle, "【重要】確認")
+    }
+
+    @MainActor
+    func testOnlyStandaloneEditableEventsUseTheEventNameEditor() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var event = ScheduleItem(id: "planner-27", title: "予定", start: start,
+                                 end: start.addingTimeInterval(1800), allDay: false)
+        XCTAssertFalse(CalendarEventNameEditor.canRename(event))
+        event.plannerEventId = "27"
+        event.fixedPlannerTitleEdit = .init(revision: 2, sourceHash: "projection")
+        XCTAssertTrue(CalendarEventNameEditor.canRename(event))
+        event.linkedTaskID = 27
+        XCTAssertFalse(CalendarEventNameEditor.canRename(event))
     }
 
     @MainActor

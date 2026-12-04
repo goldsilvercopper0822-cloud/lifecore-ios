@@ -44,17 +44,48 @@ enum TaskPlanning {
         var deadlineAt: String? = nil
         var category: String? = nil
         var priority: String? = nil
+        var completed: Bool? = nil
 
         var id: Int { taskId }
     }
 
-    static func additionalCalendarTasks(_ tasks: [ServerTask], excluding unplaced: [UnscheduledTask]) -> [UnscheduledTask] {
-        var seen = Set(unplaced.map(\.id))
-        return tasks.compactMap { task in
-            guard !task.completed, seen.insert(task.id).inserted else { return nil }
+    static func additionalCalendarTasks(_ tasks: [ServerTask], pastEvents: [DayFeed.Event] = [],
+                                        excluding excluded: Set<Int>) -> [UnscheduledTask] {
+        var seen = excluded.union(tasks.filter(\.completed).map(\.id))
+        let listed = tasks.compactMap { task -> UnscheduledTask? in
+            guard seen.insert(task.id).inserted else { return nil }
             return UnscheduledTask(taskId: task.id, summary: task.title, deadlineDate: task.dueDay,
                                    category: task.category, priority: task.priority)
         }
+        let returned = pastEvents.compactMap { event -> UnscheduledTask? in
+            guard let id = event.taskId, seen.insert(id).inserted else { return nil }
+            return UnscheduledTask(taskId: id, summary: event.summary, deadlineDate: event.deadlineDate,
+                                   deadlineAt: event.deadlineAt, category: event.category, priority: event.priority)
+        }
+        return listed + returned
+    }
+
+    // Visible time blocks provide an exact end when the task list only has a date.
+    static func calendarScheduleEnds(tasks: [ServerTask], events: [ScheduleItem], saved: [Int: Date]) -> [Int: Date] {
+        var ends: [Int: Date] = [:]
+        for task in tasks where !task.completed {
+            if let end = CalendarConnection.Boundary(date: nil, dateTime: task.scheduleEndAt).parsed() {
+                ends[task.id] = end
+            } else if let value = task.scheduleEndDay ?? task.scheduleDay, let day = JapanTime.day(value) {
+                ends[task.id] = JapanTime.calendar.date(byAdding: .day, value: 1, to: day)
+            }
+        }
+        let rendered = events.compactMap { item -> (Int, Date)? in
+            guard item.isDeadline != true, let id = item.linkedTaskID else { return nil }
+            return (id, item.end)
+        }
+        ends.merge(Dictionary(rendered, uniquingKeysWith: max)) { _, end in end }
+        ends.merge(saved) { _, updated in updated }
+        return ends
+    }
+
+    static func hiddenCalendarTasks(ends: [Int: Date], completed: Set<Int>, at now: Date) -> Set<Int> {
+        completed.union(ends.compactMap { $0.value > now ? $0.key : nil })
     }
 
     struct DayFeed: Decodable {
@@ -69,6 +100,8 @@ enum TaskPlanning {
             let deadlineDate: String?
             let deadlineAt: String?
             let priority: String?
+            var completed: Bool? = nil
+            var workState: String? = nil
 
             var item: ScheduleItem? {
                 guard let startDate = start.parsed() else { return nil }
@@ -83,7 +116,8 @@ enum TaskPlanning {
                 guard endDate > startDate else { return nil }
                 return ScheduleItem(id: "lifecore-" + id, title: summary, start: startDate,
                                     end: endDate, allDay: start.date != nil, taskImportant: priority == "高",
-                                    linkedTaskID: taskId, taskCategory: category, isDeadline: marker)
+                                    linkedTaskID: taskId, taskCategory: category, isDeadline: marker,
+                                    taskCompleted: completed ?? workState.map { $0 == "completed" })
             }
         }
 
@@ -96,7 +130,7 @@ enum TaskPlanning {
             var marked = Set(visible.filter { $0.isDeadline == true }.compactMap(\.linkedTaskID))
             var deadlines: [ScheduleItem] = []
 
-            func addDeadline(id: Int?, title: String, date: String?, time: String?, category: String?, priority: String?) {
+            func addDeadline(id: Int?, title: String, date: String?, time: String?, category: String?, priority: String?, completed: Bool?) {
                 guard let id, !marked.contains(id) else { return }
                 let timed = CalendarConnection.Boundary(date: nil, dateTime: time).parsed()
                 guard let start = timed ?? date.flatMap(JapanTime.day), interval.contains(start), start < interval.end else { return }
@@ -106,16 +140,17 @@ enum TaskPlanning {
                     : start.addingTimeInterval(1)
                 deadlines.append(.init(id: "deadline-\(id)", title: title, start: start, end: end,
                                        allDay: timed == nil, taskImportant: priority == "高", linkedTaskID: id,
-                                       taskCategory: category, isDeadline: true))
+                                       taskCategory: category, isDeadline: true, taskCompleted: completed))
             }
 
             for item in items where !item.marker {
                 addDeadline(id: item.taskId, title: item.summary, date: item.deadlineDate, time: item.deadlineAt,
-                            category: item.category, priority: item.priority)
+                            category: item.category, priority: item.priority,
+                            completed: item.completed ?? item.workState.map { $0 == "completed" })
             }
             for task in unscheduled {
                 addDeadline(id: task.id, title: task.summary, date: task.deadlineDate, time: task.deadlineAt,
-                            category: task.category, priority: task.priority)
+                            category: task.category, priority: task.priority, completed: task.completed)
             }
             return visible + deadlines
         }
@@ -133,6 +168,10 @@ enum TaskPlanning {
                 let taskId: Int?
                 let priority: String?
                 let editKind: String?
+                let kind: String?
+                let plannerSource: String?
+                let completed: Bool?
+                let workState: String?
 
                 func item(fixedEdit: ScheduleItem.FixedPlannerEdit?) -> ScheduleItem? {
                     guard let startDate = start.parsed(), let endDate = end.parsed(),
@@ -140,7 +179,9 @@ enum TaskPlanning {
                     return ScheduleItem(id: "planner-" + id, title: summary, start: startDate,
                                         end: endDate, allDay: start.date != nil, plannerEventId: id,
                                         taskImportant: priority == "高", linkedTaskID: taskId,
-                                        fixedPlannerEdit: editable == true && (editKind == "fixed" || editKind == "work") ? fixedEdit : nil)
+                                        fixedPlannerEdit: editable == true && (editKind == "fixed" || editKind == "work") ? fixedEdit : nil,
+                                        taskCompleted: completed ?? workState.map { $0 == "completed" },
+                                        fixedPlannerTitleEdit: taskId == nil && kind == "fixed" && plannerSource == "user" ? fixedEdit : nil)
                 }
             }
             let items: [Event]
