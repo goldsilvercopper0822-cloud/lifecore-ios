@@ -22,6 +22,7 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     struct FixedPlannerEdit: Codable, Equatable {
         let revision: Int
         let sourceHash: String
+        var pastTimeCorrection: Bool? = nil
     }
 
     static func today(_ items: [Self], on date: Date = .now) -> [Self] {

@@ -170,18 +170,27 @@ enum TaskPlanning {
                 let editKind: String?
                 let kind: String?
                 let plannerSource: String?
+                let pastTimeEditable: Bool?
                 let completed: Bool?
                 let workState: String?
 
                 func item(fixedEdit: ScheduleItem.FixedPlannerEdit?) -> ScheduleItem? {
                     guard let startDate = start.parsed(), let endDate = end.parsed(),
                           endDate > startDate else { return nil }
+                    let standaloneFixed = taskId == nil && kind == "fixed" && plannerSource == "user"
+                    var timeEdit: ScheduleItem.FixedPlannerEdit? = nil
+                    if standaloneFixed, pastTimeEditable == true, var correction = fixedEdit {
+                        correction.pastTimeCorrection = true
+                        timeEdit = correction
+                    } else if editable == true && (editKind == "fixed" || editKind == "work") {
+                        timeEdit = fixedEdit
+                    }
                     return ScheduleItem(id: "planner-" + id, title: summary, start: startDate,
                                         end: endDate, allDay: start.date != nil, plannerEventId: id,
                                         taskImportant: priority == "高", linkedTaskID: taskId,
-                                        fixedPlannerEdit: editable == true && (editKind == "fixed" || editKind == "work") ? fixedEdit : nil,
+                                        fixedPlannerEdit: timeEdit,
                                         taskCompleted: completed ?? workState.map { $0 == "completed" },
-                                        fixedPlannerTitleEdit: taskId == nil && kind == "fixed" && plannerSource == "user" ? fixedEdit : nil)
+                                        fixedPlannerTitleEdit: standaloneFixed ? fixedEdit : nil)
                 }
             }
             let items: [Event]

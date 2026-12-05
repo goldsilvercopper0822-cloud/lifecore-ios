@@ -16,10 +16,18 @@ struct GoogleCalendarMove: View {
         _end = State(initialValue: start.addingTimeInterval(item.end.timeIntervalSince(item.start)))
     }
 
-    static func canOffer(_ item: ScheduleItem) -> Bool {
+    static func canOffer(_ item: ScheduleItem, now: Date = .now) -> Bool {
         guard !item.allDay, item.end > item.start else { return false }
-        if item.fixedPlannerEdit != nil { return item.start > .now }
+        if let edit = item.fixedPlannerEdit {
+            guard item.plannerEventId?.isEmpty == false else { return false }
+            if edit.pastTimeCorrection == true { return item.end <= now }
+            return item.start > now
+        }
         return item.googleCalendar?.isEmpty == false && item.googleETag?.isEmpty == false
+    }
+
+    static func validFixedRange(start: Date, end: Date, allowsPast: Bool, now: Date = .now) -> Bool {
+        (allowsPast || start > now) && end > start && end.timeIntervalSince(start) <= 14 * 86_400
     }
 
     var body: some View {
@@ -34,11 +42,16 @@ struct GoogleCalendarMove: View {
             }
             if let error { Text(error).foregroundStyle(.secondary) }
             Button(saving ? "保存中" : "変更を保存") { Task { await save() } }
-                .disabled(saving || end <= start || (start == item.start && end == item.end))
+                .disabled(saving || !validRange || (start == item.start && end == item.end))
         }
         .navigationTitle("予定を移動")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(saving)
+    }
+
+    private var validRange: Bool {
+        guard let edit = item.fixedPlannerEdit else { return end > start }
+        return Self.validFixedRange(start: start, end: end, allowsPast: edit.pastTimeCorrection == true)
     }
 
     private struct Payload: Encodable {
@@ -68,7 +81,8 @@ struct GoogleCalendarMove: View {
 
     private static func moveFixed(id: String,
                                   edit: ScheduleItem.FixedPlannerEdit, to start: Date, end: Date) async throws {
-        guard start > .now, end > start, end.timeIntervalSince(start) <= 14 * 86_400 else {
+        let past = edit.pastTimeCorrection == true
+        guard validFixedRange(start: start, end: end, allowsPast: past) else {
             throw TaskPlanning.PlanningFailure.invalidTimes
         }
         let formatter = ISO8601DateFormatter()
@@ -76,13 +90,14 @@ struct GoogleCalendarMove: View {
                                 block_id: id, start: formatter.string(from: start),
                                 end: formatter.string(from: end))
         let receipt: FixedReceipt = try await ServerTasks.send(
-            path: "/api/day-planner/block", method: "PATCH", body: JSONEncoder().encode(payload)
+            path: past ? "/api/day-planner/fixed/time" : "/api/day-planner/block",
+            method: "PATCH", body: JSONEncoder().encode(payload)
         )
         guard receipt.saved, receipt.blockId == id else { throw ServerTasks.Failure.invalidResponse }
     }
 
     private func save() async {
-        guard !saving else { return }
+        guard !saving, validRange else { return }
         saving = true
         error = nil
         let target = start

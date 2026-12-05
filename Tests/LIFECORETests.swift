@@ -61,6 +61,30 @@ final class LIFECORETests: XCTestCase {
     }
 
     @MainActor
+    func testOnlyExplicitHistoricalFixedEditsCanUseAPastTimeRange() throws {
+        let now = Date(timeIntervalSince1970: 10_000)
+        let start = now.addingTimeInterval(-3600)
+        let end = now.addingTimeInterval(-1800)
+        var event = ScheduleItem(id: "planner-fixed", title: "固定予定", start: start, end: end, allDay: false)
+        event.plannerEventId = "fixed"
+        event.fixedPlannerEdit = .init(revision: 2, sourceHash: "snapshot")
+        XCTAssertFalse(GoogleCalendarMove.canOffer(event, now: now))
+        event.fixedPlannerEdit?.pastTimeCorrection = true
+        XCTAssertTrue(GoogleCalendarMove.canOffer(event, now: now))
+        XCTAssertFalse(GoogleCalendarMove.canOffer(event, now: start))
+        event.fixedPlannerEdit = nil
+        XCTAssertFalse(GoogleCalendarMove.canOffer(event, now: now))
+        XCTAssertFalse(GoogleCalendarMove.validFixedRange(start: start, end: end, allowsPast: false, now: now))
+        XCTAssertTrue(GoogleCalendarMove.validFixedRange(start: start, end: end, allowsPast: true, now: now))
+        XCTAssertFalse(GoogleCalendarMove.validFixedRange(start: end, end: start, allowsPast: true, now: now))
+        let tooFar = start.addingTimeInterval(15 * 86_400)
+        XCTAssertFalse(GoogleCalendarMove.validFixedRange(start: start, end: tooFar, allowsPast: true, now: now))
+        let legacy = try JSONDecoder().decode(ScheduleItem.FixedPlannerEdit.self,
+                                              from: Data(#"{"revision":2,"sourceHash":"snapshot"}"#.utf8))
+        XCTAssertNil(legacy.pastTimeCorrection)
+    }
+
+    @MainActor
     func testCalendarReschedulingRequiresAnExplicitEntryPoint() {
         let scheduled = TaskPlanning.Detail(id: 1, approved: true, effectiveWorkState: "in_progress",
                                             scheduleMode: "timed", scheduleRevision: 2,
