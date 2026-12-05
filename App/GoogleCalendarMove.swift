@@ -7,6 +7,7 @@ struct GoogleCalendarMove: View {
     @State private var start: Date
     @State private var end: Date
     @State private var saving = false
+    @State private var saved = false
     @State private var error: String?
 
     init(item: ScheduleItem, start: Date, didSave: @escaping (Date) -> Void) {
@@ -40,13 +41,24 @@ struct GoogleCalendarMove: View {
                 }))
                 DatePicker("終了", selection: $end)
             }
-            if let error { Text(error).foregroundStyle(.secondary) }
-            Button(saving ? "保存中" : "変更を保存") { Task { await save() } }
-                .disabled(saving || !validRange || (start == item.start && end == item.end))
+            .disabled(saving)
+            if end <= start { Text("終了は開始より後にしてください。").foregroundStyle(.secondary) }
+            if saving { ProgressView("保存中") }
+            if let error {
+                Text(error).foregroundStyle(.secondary)
+                Button("再試行") { Task { await save(autosaveRange) } }
+                    .disabled(saving || autosaveRange == nil)
+            }
         }
         .navigationTitle("予定を移動")
         .navigationBarTitleDisplayMode(.inline)
         .interactiveDismissDisabled(saving)
+        .modifier(CalendarDateAutosave(range: autosaveRange) { await save($0) })
+    }
+
+    private var autosaveRange: DateInterval? {
+        guard !saved, validRange, start != item.start || end != item.end else { return nil }
+        return DateInterval(start: start, end: end)
     }
 
     private var validRange: Bool {
@@ -90,21 +102,21 @@ struct GoogleCalendarMove: View {
                                 block_id: id, start: formatter.string(from: start),
                                 end: formatter.string(from: end))
         let receipt: FixedReceipt = try await ServerTasks.send(
-            path: past ? "/api/day-planner/fixed/time" : "/api/day-planner/block",
+            path: past ? "/api/day-planner/fixed/time" : "/api/day-planner/calendar-time",
             method: "PATCH", body: JSONEncoder().encode(payload)
         )
         guard receipt.saved, receipt.blockId == id else { throw ServerTasks.Failure.invalidResponse }
     }
 
-    private func save() async {
-        guard !saving, validRange else { return }
+    private func save(_ range: DateInterval?) async {
+        guard !saving, !saved, let range else { return }
         saving = true
         error = nil
-        let target = start
         defer { saving = false }
         do {
-            try await Self.move(item, to: target, ending: end)
-            didSave(target)
+            try await Self.move(item, to: range.start, ending: range.end)
+            saved = true
+            didSave(range.start)
         } catch let failure as ServerTasks.Failure {
             if case .http(403) = failure {
                 error = "このGoogleカレンダーの予定を変更する権限がありません。"

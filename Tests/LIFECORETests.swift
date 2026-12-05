@@ -61,6 +61,25 @@ final class LIFECORETests: XCTestCase {
     }
 
     @MainActor
+    func testCalendarDropKeepsTheOriginalPointInsideTheEvent() throws {
+        let day = try XCTUnwrap(JapanTime.day("2026-12-05"))
+        let tomorrow = day.addingTimeInterval(86_400)
+        let event = day.addingTimeInterval(10 * 3600)
+        let surface = CalendarDropSurface(frame: CGRect(x: 0, y: 50, width: 240, height: 1440),
+                                          gutter: 40, columnWidth: 100, hourHeight: 60, days: [day, tomorrow])
+        // Grab 45 minutes below the event's top and move the finger to 12:45 in the next column.
+        let offset = surface.verticalGrabOffset(for: .init(location: CGPoint(x: 80, y: 695), scheduledStart: event))
+        XCTAssertEqual(offset, 45)
+        let point = CGPoint(x: 180, y: 815)
+        XCTAssertEqual(surface.date(at: point, verticalGrabOffset: offset), tomorrow.addingTimeInterval(12 * 3600))
+        XCTAssertEqual(surface.date(at: point), tomorrow.addingTimeInterval(12.75 * 3600))
+        XCTAssertNil(surface.date(at: CGPoint(x: 20, y: 815), verticalGrabOffset: offset))
+        let scrolled = CalendarDropSurface(frame: CGRect(x: 0, y: -10, width: 240, height: 1440),
+                                           gutter: 40, columnWidth: 100, hourHeight: 60, days: [day, tomorrow])
+        XCTAssertEqual(scrolled.date(at: point, verticalGrabOffset: offset), tomorrow.addingTimeInterval(13 * 3600))
+    }
+
+    @MainActor
     func testOnlyExplicitHistoricalFixedEditsCanUseAPastTimeRange() throws {
         let now = Date(timeIntervalSince1970: 10_000)
         let start = now.addingTimeInterval(-3600)

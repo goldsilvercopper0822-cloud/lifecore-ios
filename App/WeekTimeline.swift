@@ -14,7 +14,7 @@ struct WeekTimeline: View {
     let updateDropViewport: (CGRect) -> Void
     let dragPoint: CGPoint?
     let dragViewport: CGRect
-    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval, CalendarDragGrab?) -> Void
     let finishDrag: (String, CGPoint?) -> Void
     @Binding var zoom: CGFloat
     let addAt: (Date) -> Void

@@ -569,7 +569,12 @@ struct DayCalendar: View {
 
     @State private var dragDuration: TimeInterval = TaskPlanning.defaultPlacementDuration
 
-    private func previewDrag(_ title: String, _ point: CGPoint?, duration: TimeInterval) {
+    @State private var dragGrabOffset: CGFloat = 0
+
+    private func previewDrag(_ title: String, _ point: CGPoint?, duration: TimeInterval, grab: CalendarDragGrab?) {
+        if dragPosition == nil, point != nil {
+            dragGrabOffset = grab.flatMap { dropSurface?.verticalGrabOffset(for: $0) } ?? 0
+        }
         dragDuration = duration
         dragTitle = title
         dragPosition = point
@@ -579,11 +584,14 @@ struct DayCalendar: View {
         guard let surface = dropSurface else { return nil }
         let visibleGrid = dropViewport.intersection(surface.frame)
         guard let adjustedPoint = CalendarDragEdge.dropPoint(at: point, in: visibleGrid) else { return nil }
-        return surface.date(at: adjustedPoint)
+        return surface.date(at: adjustedPoint, verticalGrabOffset: dragGrabOffset)
     }
 
     private func finishDrag(_ value: String, _ point: CGPoint?) {
-        dragPosition = nil
+        defer {
+            dragPosition = nil
+            dragGrabOffset = 0
+        }
         guard let point, let date = dropDate(at: point) else { return }
         _ = placeDroppedTask(value, on: date)
     }
@@ -1278,6 +1286,8 @@ struct SchedulePlacement: View {
     @State private var availability: [ScheduleItem]?
     @State private var availabilityDay: Date?
     @State private var availabilityFailed = false
+    @State private var editedDates = false
+    @State private var saved = false
 
     init(task: TaskPlanning.UnscheduledTask, day: Date, proposedStart: Date? = nil,
          original: ScheduleItem? = nil, allowsRescheduling: Bool = false, didSave: @escaping (DateInterval) -> Void) {
@@ -1295,10 +1305,17 @@ struct SchedulePlacement: View {
         Form {
             Section { Text(task.summary) }
             Section {
-                DatePicker("開始", selection: Binding(get: { start }, set: moveStart))
-                DatePicker("終了", selection: $end)
+                DatePicker("開始", selection: Binding(get: { start }, set: { value in
+                    editedDates = true
+                    moveStart(value)
+                }))
+                DatePicker("終了", selection: Binding(get: { end }, set: { value in
+                    editedDates = true
+                    end = value
+                }))
             }
             .disabled(saving || (allowsRescheduling && detail == nil))
+            if end <= start { Text("終了は開始より後にしてください。").foregroundStyle(.secondary) }
             Section("空き時間の候補") {
                 if availabilityDay != day || availability == nil && !availabilityFailed {
                     ProgressView("予定を確認中")
@@ -1323,14 +1340,17 @@ struct SchedulePlacement: View {
             if let error { Text(error).foregroundStyle(.secondary) }
             if saving { ProgressView("保存中") }
             else if detail == nil, error == nil { ProgressView("タスクを取得中") }
-            Button(original != nil || detail?.canSchedule == false ? "変更を保存" : "予定に入れる") { Task { await save() } }
-                .accessibilityIdentifier("calendar-placement-save")
-                .disabled(saving || detail.map { canSave($0) } != true || end <= start)
+            if !editingExisting || error != nil && detail != nil {
+                Button(editingExisting ? "再試行" : "予定に入れる") { Task { await save() } }
+                    .accessibilityIdentifier("calendar-placement-save")
+                    .disabled(saving || detail.map { canSave($0) } != true || end <= start)
+            }
         }
         .navigationTitle("作業予定")
         .navigationBarTitleDisplayMode(.inline)
         .environment(\.timeZone, JapanTime.zone)
         .interactiveDismissDisabled(saving)
+        .modifier(CalendarDateAutosave(range: autosaveRange) { await save(range: $0) })
         .task(id: day) { await loadAvailability(day) }
         .task {
             do {
@@ -1405,6 +1425,17 @@ struct SchedulePlacement: View {
         return result
     }
 
+    private var editingExisting: Bool {
+        original != nil || (allowsRescheduling && detail?.canSchedule == false)
+    }
+
+    private var autosaveRange: DateInterval? {
+        guard editingExisting, editedDates, !saved, end > start,
+              detail.map({ canSave($0) }) == true else { return nil }
+        if let original, start == original.start && end == original.end { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
     private func canSave(_ detail: TaskPlanning.Detail) -> Bool {
         Self.canSave(detail, original: original, allowsRescheduling: allowsRescheduling)
     }
@@ -1420,16 +1451,19 @@ struct SchedulePlacement: View {
             && CalendarConnection.Boundary(date: nil, dateTime: detail.scheduleEndAt).parsed() == original.end
     }
 
-    private func save(at candidate: Date? = nil) async {
-        guard !saving, let detail, canSave(detail), end > start else { return }
-        let date = candidate ?? start
-        let finish = candidate.map { $0.addingTimeInterval(end.timeIntervalSince(start)) } ?? end
+    private func save(at candidate: Date? = nil, range: DateInterval? = nil) async {
+        let selectedStart = range?.start ?? start
+        let selectedEnd = range?.end ?? end
+        guard !saving, !saved, let detail, canSave(detail), selectedEnd > selectedStart else { return }
+        let date = candidate ?? selectedStart
+        let finish = candidate.map { $0.addingTimeInterval(selectedEnd.timeIntervalSince(selectedStart)) } ?? selectedEnd
         saving = true
         error = nil
         defer { saving = false }
         do {
             let update = try TaskPlanning.ScheduleUpdate(revision: detail.scheduleRevision, start: date, end: finish)
             try await TaskPlanning.schedule(task.id, update: update)
+            saved = true
             didSave(DateInterval(start: date, end: finish))
         } catch let failure as ServerTasks.Failure {
             if case .conflict = failure { self.detail = nil }

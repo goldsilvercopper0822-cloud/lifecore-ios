@@ -65,7 +65,7 @@ struct DayTimeline: View {
     let updateDropViewport: (CGRect) -> Void
     let dragPoint: CGPoint?
     let dragViewport: CGRect
-    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval, CalendarDragGrab?) -> Void
     let finishDrag: (String, CGPoint?) -> Void
     @Binding var zoom: CGFloat
     let addAt: (Date) -> Void
@@ -247,13 +247,19 @@ struct CalendarEventCard: View {
     }
 }
 
+struct CalendarDragGrab {
+    let location: CGPoint
+    let scheduledStart: Date
+}
+
 struct CalendarDragTarget: ViewModifier {
     let title: String
     let payload: String
     let duration: TimeInterval
     let open: () -> Void
-    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval, CalendarDragGrab?) -> Void
     let finishDrag: (String, CGPoint?) -> Void
+    var scheduledStart: Date? = nil
     @GestureState private var moving = false
 
     func body(content: Content) -> some View {
@@ -270,7 +276,8 @@ struct CalendarDragTarget: ViewModifier {
                     }
                     .onChanged { value in
                         if case .second(true, let drag?) = value {
-                            previewDrag(title, drag.location, duration)
+                            let grab = scheduledStart.map { CalendarDragGrab(location: drag.startLocation, scheduledStart: $0) }
+                            previewDrag(title, drag.location, duration, grab)
                         }
                     }
                     .exclusively(before: TapGesture())
@@ -281,12 +288,12 @@ struct CalendarDragTarget: ViewModifier {
                         case .second:
                             open()
                         default:
-                            previewDrag(title, nil, duration)
+                            previewDrag(title, nil, duration, nil)
                         }
                     }
             )
             .onChange(of: moving) { _, moving in
-                if !moving { previewDrag(title, nil, duration) }
+                if !moving { previewDrag(title, nil, duration, nil) }
             }
     }
 }
@@ -294,14 +301,14 @@ struct CalendarDragTarget: ViewModifier {
 struct CalendarWorkDrag: ViewModifier {
     let item: ScheduleItem
     let openEvent: (ScheduleItem) -> Void
-    let previewDrag: (String, CGPoint?, TimeInterval) -> Void
+    let previewDrag: (String, CGPoint?, TimeInterval, CalendarDragGrab?) -> Void
     let finishDrag: (String, CGPoint?) -> Void
 
     func body(content: Content) -> some View {
         if item.taskCompleted != true && (Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item)) {
             content.modifier(CalendarDragTarget(title: item.title, payload: "lifecore-calendar-move:" + item.id,
                 duration: item.end.timeIntervalSince(item.start), open: { openEvent(item) },
-                previewDrag: previewDrag, finishDrag: finishDrag))
+                previewDrag: previewDrag, finishDrag: finishDrag, scheduledStart: item.start))
         } else {
             Button { openEvent(item) } label: { content }
                 .buttonStyle(.plain)
@@ -356,12 +363,25 @@ struct CalendarDropSurface {
     let hourHeight: CGFloat
     let days: [Date]
 
-    func date(at point: CGPoint) -> Date? {
-        let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
-        guard frame.contains(point), local.x >= gutter, columnWidth > 0 else { return nil }
-        let column = Int((local.x - gutter) / columnWidth)
-        guard days.indices.contains(column) else { return nil }
-        return CalendarWorkDrag.date(day: days[column], y: local.y, hourHeight: hourHeight)
+    private func column(at point: CGPoint) -> Int? {
+        let x = point.x - frame.minX - gutter
+        guard frame.contains(point), x >= 0, columnWidth > 0 else { return nil }
+        let index = Int(x / columnWidth)
+        return days.indices.contains(index) ? index : nil
+    }
+
+    func verticalGrabOffset(for grab: CalendarDragGrab) -> CGFloat {
+        guard let index = column(at: grab.location), hourHeight > 0 else { return 0 }
+        let day = JapanTime.calendar.startOfDay(for: days[index])
+        let minute = max(0, Int(grab.scheduledStart.timeIntervalSince(day) / 60))
+        let cardTop = frame.minY + CGFloat(minute) / 60 * hourHeight
+        return max(0, grab.location.y - cardTop)
+    }
+
+    func date(at point: CGPoint, verticalGrabOffset: CGFloat = 0) -> Date? {
+        guard let index = column(at: point), hourHeight > 0 else { return nil }
+        let y = max(0, point.y - frame.minY - verticalGrabOffset)
+        return CalendarWorkDrag.date(day: days[index], y: y, hourHeight: hourHeight)
     }
 }
 
