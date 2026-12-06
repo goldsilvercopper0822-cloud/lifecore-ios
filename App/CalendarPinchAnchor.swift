@@ -86,6 +86,7 @@ struct CalendarPinchAnchor: UIViewRepresentable {
             while let view = ancestor {
                 if let scroll = view as? UIScrollView {
                     let recognizer = UIPinchGestureRecognizer(target: self, action: #selector(didPinch(_:)))
+                    recognizer.delegate = self
                     scroll.addGestureRecognizer(recognizer)
                     scrollView = scroll
                     gesture = recognizer
@@ -170,6 +171,14 @@ struct CalendarPinchAnchor: UIViewRepresentable {
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
             otherGestureRecognizer === scrollView?.panGestureRecognizer
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard dragPoint == nil else { return false }
+            if gestureRecognizer is UISwipeGestureRecognizer, let gesture {
+                return gesture.state != .began && gesture.state != .changed
+            }
+            return true
         }
 
         @objc private func didSwipe(_ swipe: UISwipeGestureRecognizer) {

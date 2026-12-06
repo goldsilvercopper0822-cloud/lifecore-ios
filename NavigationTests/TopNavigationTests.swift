@@ -136,6 +136,53 @@ final class TopNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testCalendarScrollsAndPinchesFromAnEventCard() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
+        app.launch()
+
+        let calendar = app.buttons.matching(identifier: "カレンダー").firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        calendar.tap()
+        let week = app.segmentedControls.containing(.button, identifier: "週").firstMatch.buttons["週"]
+
+        for (eventID, scrollID) in [("calendar-event-layout-wide", "calendar-day-scroll"),
+                                    ("week-event-week-first", "calendar-week-scroll")] {
+            if scrollID == "calendar-week-scroll" { week.tap() }
+            let timeline = app.scrollViews[scrollID]
+            let event = app.buttons[eventID]
+            XCTAssertTrue(timeline.waitForExistence(timeout: 5))
+            XCTAssertTrue(event.waitForExistence(timeout: 10))
+            XCTAssertTrue(event.isHittable)
+            let initialHeight = event.frame.height
+            event.pinch(withScale: 1.55, velocity: 1)
+            let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                event.frame.height > initialHeight + 12
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 5), .completed,
+                           "Pinching the event should zoom the timeline")
+
+            let frame = event.frame
+            let start = CGPoint(x: frame.midX, y: frame.midY)
+            let end = CGPoint(x: start.x, y: start.y + 100)
+            let visible = timeline.frame.intersection(app.frame)
+            XCTAssertTrue(visible.contains(start) && visible.contains(end))
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let startPoint = origin.withOffset(CGVector(dx: start.x - app.frame.minX, dy: start.y - app.frame.minY))
+            let endPoint = origin.withOffset(CGVector(dx: end.x - app.frame.minX, dy: end.y - app.frame.minY))
+            startPoint.press(forDuration: 0.01, thenDragTo: endPoint)
+            let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                event.frame.minY > frame.minY + 20
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [scrolled], timeout: 5), .completed,
+                           "A swipe from the event should scroll to earlier hours")
+            XCTAssertFalse(app.navigationBars["予定"].exists)
+            XCTAssertFalse(app.navigationBars["予定を移動"].exists)
+        }
+    }
+
+    @MainActor
     func testCalendarUsesTheScreenWidthAndShowsEventTitles() {
         continueAfterFailure = false
         let app = XCUIApplication()

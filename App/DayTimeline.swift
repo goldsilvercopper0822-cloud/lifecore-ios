@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 enum DayTimelineLayout {
     struct Event: Identifiable {
@@ -259,7 +260,6 @@ struct CalendarDragTarget: ViewModifier {
     let open: () -> Void
     let previewDrag: (String, CGPoint?, TimeInterval, CalendarDragGrab?) -> Void
     let finishDrag: (String, CGPoint?) -> Void
-    var scheduledStart: Date? = nil
     @GestureState private var moving = false
 
     func body(content: Content) -> some View {
@@ -276,8 +276,7 @@ struct CalendarDragTarget: ViewModifier {
                     }
                     .onChanged { value in
                         if case .second(true, let drag?) = value {
-                            let grab = scheduledStart.map { CalendarDragGrab(location: drag.startLocation, scheduledStart: $0) }
-                            previewDrag(title, drag.location, duration, grab)
+                            previewDrag(title, drag.location, duration, nil)
                         }
                     }
                     .exclusively(before: TapGesture())
@@ -306,9 +305,18 @@ struct CalendarWorkDrag: ViewModifier {
 
     func body(content: Content) -> some View {
         if item.taskCompleted != true && (Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item)) {
-            content.modifier(CalendarDragTarget(title: item.title, payload: "lifecore-calendar-move:" + item.id,
-                duration: item.end.timeIntervalSince(item.start), open: { openEvent(item) },
-                previewDrag: previewDrag, finishDrag: finishDrag, scheduledStart: item.start))
+            let payload = "lifecore-calendar-move:" + item.id
+            let duration = item.end.timeIntervalSince(item.start)
+            content
+                .overlay {
+                    CalendarEventPress(open: { openEvent(item) }, move: { origin, point in
+                        previewDrag(item.title, point, duration, .init(location: origin, scheduledStart: item.start))
+                    }, finish: { finishDrag(payload, $0) })
+                    .accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { openEvent(item) }
         } else {
             Button { openEvent(item) } label: { content }
                 .buttonStyle(.plain)
@@ -327,6 +335,95 @@ struct CalendarWorkDrag: ViewModifier {
         guard y >= 0, y < 24 * hourHeight else { return nil }
         let minute = Int(y / hourHeight * 4) * 15
         return JapanTime.calendar.startOfDay(for: day).addingTimeInterval(Double(minute * 60))
+    }
+}
+
+/// Lets the scroll view handle motion until a single finger has deliberately held an event.
+private struct CalendarEventPress: UIViewRepresentable {
+    let open: () -> Void
+    let move: (CGPoint, CGPoint) -> Void
+    let finish: (CGPoint?) -> Void
+
+    func makeUIView(context: Context) -> TouchView { TouchView() }
+
+    func updateUIView(_ view: TouchView, context: Context) {
+        view.open = open
+        view.move = move
+        view.finish = finish
+    }
+
+    final class TouchView: UIView, UIGestureRecognizerDelegate {
+        var open: (() -> Void)?
+        var move: ((CGPoint, CGPoint) -> Void)?
+        var finish: ((CGPoint?) -> Void)?
+        private var origin: CGPoint?
+        private var moving = false
+
+        init() {
+            super.init(frame: .zero)
+            isMultipleTouchEnabled = true
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+            hold.minimumPressDuration = 0.4
+            hold.allowableMovement = 10
+            hold.numberOfTouchesRequired = 1
+            hold.delegate = self
+            addGestureRecognizer(hold)
+
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.require(toFail: hold)
+            addGestureRecognizer(tap)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil, moving {
+                let finish = finish
+                reset()
+                DispatchQueue.main.async { finish?(nil) }
+            }
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            otherGestureRecognizer is UIPanGestureRecognizer || otherGestureRecognizer is UIPinchGestureRecognizer
+        }
+
+        @objc private func tapped() { open?() }
+
+        @objc private func held(_ hold: UILongPressGestureRecognizer) {
+            let point = hold.location(in: window)
+            switch hold.state {
+            case .began:
+                origin = point
+            case .changed:
+                guard hold.numberOfTouches == 1 else {
+                    end(at: nil)
+                    return
+                }
+                guard let origin, moving || hypot(point.x - origin.x, point.y - origin.y) >= 4 else { return }
+                moving = true
+                move?(origin, point)
+            case .ended:
+                end(at: point)
+            case .cancelled, .failed:
+                end(at: nil)
+            default:
+                break
+            }
+        }
+
+        private func end(at point: CGPoint?) {
+            let wasMoving = moving
+            reset()
+            if wasMoving { finish?(point) }
+        }
+
+        private func reset() {
+            origin = nil
+            moving = false
+        }
     }
 }
 

@@ -46,4 +46,5 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO -only-testing:LIFECORETests \
-            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsFromAnEmptyTimeSlot test
+            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsFromAnEmptyTimeSlot \
+            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsAndPinchesFromAnEventCard test
