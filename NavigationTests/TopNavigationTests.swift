@@ -136,7 +136,7 @@ final class TopNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testCalendarScrollsAndPinchesFromAnEventCard() {
+    func testCalendarCardScrollPinchAndTap() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
@@ -146,6 +146,7 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(calendar.waitForExistence(timeout: 10))
         calendar.tap()
         let week = app.segmentedControls.containing(.button, identifier: "週").firstMatch.buttons["週"]
+        let detail = app.navigationBars["予定"]
 
         for (eventID, scrollID) in [("calendar-event-layout-wide", "calendar-day-scroll"),
                                     ("week-event-week-first", "calendar-week-scroll")] {
@@ -177,8 +178,16 @@ final class TopNavigationTests: XCTestCase {
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [scrolled], timeout: 5), .completed,
                            "A swipe from the event should scroll to earlier hours")
-            XCTAssertFalse(app.navigationBars["予定"].exists)
+            XCTAssertFalse(detail.exists)
             XCTAssertFalse(app.navigationBars["予定を移動"].exists)
+
+            // Tap the rendered card itself to exercise the same path as a finger.
+            XCTAssertTrue(event.isHittable)
+            event.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(detail.waitForExistence(timeout: 5), "A movable event should still open with a tap")
+            XCTAssertTrue(app.buttons["calendar-event-name-edit"].exists)
+            detail.buttons["閉じる"].tap()
+            XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
         }
     }
 

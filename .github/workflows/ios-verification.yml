@@ -47,4 +47,4 @@ jobs:
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO -only-testing:LIFECORETests \
             -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsFromAnEmptyTimeSlot \
-            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsAndPinchesFromAnEventCard test
+            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarCardScrollPinchAndTap test
