@@ -1,6 +1,16 @@
 import SwiftUI
 
 enum HomeData {
+    static func taskScheduleID(for item: ScheduleItem) -> Int? {
+        item.isDeadline == true ? nil : item.linkedTaskID
+    }
+
+    static func scheduleLabel(for items: [ScheduleItem]) -> String? {
+        guard let first = items.first else { return nil }
+        let time = first.allDay ? "終日" : "\(JapanTime.clock(first.start))〜\(JapanTime.clock(first.end))"
+        return items.count == 1 ? time : "\(time) ほか\(items.count - 1)件"
+    }
+
     struct Task: Decodable, Identifiable {
         let taskId: Int
         let title: String
@@ -144,7 +154,9 @@ struct NativeHome: View {
         ScheduleItem.today(googleSchedule + plannerSchedule + localSchedule)
     }
     @State private var scheduleUnavailable = false
+    @State private var taskScheduleConfirmed = false
     @State private var taskDetails: TaskDetails?
+    @State private var timePlacement: TaskPlanning.UnscheduledTask?
     @State private var todayTasks: [HomeData.Task] = []
     @State private var todayTasksError: String?
     @State private var todayTasksRequest = UUID()
@@ -210,8 +222,9 @@ struct NativeHome: View {
                 CalendarLinkedTaskEditor(taskID: selection.id) {
                     Task {
                         async let today: Void = refreshTodayTasks()
+                        async let agenda: Void = refreshSchedule()
                         await refreshSnapshot()
-                        await today
+                        _ = await (today, agenda)
                     }
                 }
                 .toolbar {
@@ -224,22 +237,43 @@ struct NativeHome: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(item: $timePlacement) { task in
+            NavigationStack {
+                let now = JapanTime.calendar.dateInterval(of: .minute, for: .now)?.start ?? .now
+                SchedulePlacement(task: task, day: JapanTime.calendar.startOfDay(for: now),
+                                  proposedStart: now, allowsRescheduling: true) { _ in
+                    timePlacement = nil
+                    Task { await refreshSchedule() }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("閉じる") { timePlacement = nil }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
 
     }
 
     private func homeList(includesSchedule: Bool) -> some View {
-        List {
-            Section("今日やるタスク") {
+        let scheduleByTask = Dictionary(grouping: schedule.compactMap { item in
+            HomeData.taskScheduleID(for: item).map { (id: $0, item: item) }
+        }, by: { $0.id })
+        return List {
+            Section("今日進めるタスク") {
                 if let todayTasksError {
                     Text(todayTasksError).font(.footnote).foregroundStyle(.secondary)
                     Button("再読み込み") { Task { await refreshTodayTasks() } }
                 } else if todayTasks.isEmpty {
-                    Text("今日やるタスクはありません").foregroundStyle(.secondary)
+                    Text("今日進めるタスクはありません").foregroundStyle(.secondary)
                 }
                 ForEach(todayTasks) { task in
-                    completableTaskRow(task)
+                    todayTaskRow(task, items: scheduleByTask[task.id, default: []].map { $0.item })
                 }
             }
+            if includesSchedule { scheduleSection }
             if let snapshot {
                 if let timer = snapshot.timer {
                     Section("ポモドーロ") {
@@ -305,7 +339,6 @@ struct NativeHome: View {
                     }
                 }
             }
-            if includesSchedule { scheduleSection }
             if loading || working { ProgressView(working ? "保存中" : "読み込み中") }
             if let loadError {
                 Section {
@@ -320,11 +353,18 @@ struct NativeHome: View {
     }
 
     private var scheduleSection: some View {
-        Section("今日の予定") {
+        let todayIDs = Set(todayTasks.map(\.id))
+        return Section("今日の時間割") {
             ForEach(schedule) { item in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(item.timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    ImportantTaskTitle(title: item.title, important: item.taskImportant == true).font(.subheadline)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ImportantTaskTitle(title: item.calendarDisplayTitle, important: item.calendarImportant)
+                            .font(.subheadline)
+                        if HomeData.taskScheduleID(for: item).map(todayIDs.contains) == true {
+                            Text("今日進める").font(.caption.weight(.semibold)).foregroundStyle(.tint)
+                        }
+                    }
                 }
             }
             if scheduleUnavailable {
@@ -353,6 +393,35 @@ struct NativeHome: View {
             }
             await refreshSnapshot()
             await refreshTodayTasks()
+            await refreshSchedule()
+        }
+    }
+
+    private func todayTaskRow(_ task: HomeData.Task, items: [ScheduleItem]) -> some View {
+        let time = HomeData.scheduleLabel(for: items)
+        return HStack(spacing: 10) {
+            HomeTaskCompletion(task: task, disabled: working) { complete(task) }
+            Button { taskDetails = .init(id: task.id) } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    ImportantTaskTitle(title: task.title, important: task.important == true)
+                    if let time {
+                        Text(time).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    } else if taskScheduleConfirmed {
+                        Text("時間未設定").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("native-home-task-\(task.id)")
+            if time == nil, taskScheduleConfirmed {
+                Button("時間を確保", systemImage: "calendar.badge.plus") {
+                    timePlacement = .init(taskId: task.id, summary: task.title, deadlineDate: task.dueDay)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("時間を確保")
+            }
         }
     }
 
@@ -451,7 +520,7 @@ struct NativeHome: View {
             todayTasksError = nil
         } catch {
             if !Task.isCancelled, todayTasksRequest == request {
-                todayTasksError = "今日やるタスクを取得できませんでした。"
+                todayTasksError = "今日進めるタスクを取得できませんでした。"
             }
         }
     }
@@ -463,6 +532,7 @@ struct NativeHome: View {
         guard let interval = JapanTime.calendar.dateInterval(of: .day, for: .now) else { return }
         if scheduleDay != interval.start {
             scheduleDay = interval.start
+            taskScheduleConfirmed = false
             googleSchedule = []
             plannerSchedule = []
             localSchedule = []
@@ -478,6 +548,7 @@ struct NativeHome: View {
         if let frames { plannerSchedule = frames }
         if let feed { localSchedule = feed.items.compactMap(\.item) }
         scheduleUnavailable = events == nil || frames == nil || feed == nil
+        taskScheduleConfirmed = frames != nil && feed != nil
     }
 
     private func refreshSnapshot() async {

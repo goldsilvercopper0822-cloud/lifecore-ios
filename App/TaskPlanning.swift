@@ -45,8 +45,62 @@ enum TaskPlanning {
         var category: String? = nil
         var priority: String? = nil
         var completed: Bool? = nil
+        var isOverdue: Bool? = nil
 
         var id: Int { taskId }
+    }
+
+    enum CalendarTaskFilter: String, CaseIterable, Identifiable {
+        case all = "すべて"
+        case videoReview = "動画チェック"
+        case dueSoon = "期限間近"
+        case overdue = "期限切れ"
+
+        var id: Self { self }
+    }
+
+    struct CalendarTaskChoice: Identifiable {
+        let task: UnscheduledTask
+        var allowsRescheduling = false
+        var id: Int { task.id }
+    }
+
+    static func isVideoReview(title: String, category: String?) -> Bool {
+        category?.contains("動画チェック") == true || title.contains("動画チェック")
+            || title.contains("社内確認・受領確認")
+    }
+
+    static func calendarTaskChoices(_ unplaced: [UnscheduledTask], listed: [ServerTask],
+                                    pastEvents: [DayFeed.Event], hidden: Set<Int>,
+                                    filter: CalendarTaskFilter, now: Date) -> [CalendarTaskChoice] {
+        var seen = hidden
+        let primary = unplaced.compactMap { task -> CalendarTaskChoice? in
+            guard task.completed != true, seen.insert(task.id).inserted else { return nil }
+            return .init(task: task)
+        }
+        let additional = additionalCalendarTasks(listed, pastEvents: pastEvents, excluding: seen)
+            .map { CalendarTaskChoice(task: $0, allowsRescheduling: true) }
+        let calendar = JapanTime.calendar
+        let today = calendar.startOfDay(for: now)
+        let cutoff = calendar.date(byAdding: .day, value: 4, to: today) ?? today
+
+        return (primary + additional).enumerated().compactMap { index, choice -> (Int, Date, Int, CalendarTaskChoice)? in
+            let task = choice.task
+            let exact = CalendarConnection.Boundary(date: nil, dateTime: task.deadlineAt).parsed()
+            let day = task.deadlineDate.flatMap(JapanTime.day)
+            let deadline = exact ?? day
+            let overdue = exact.map { $0 < now } ?? (task.isOverdue == true || day.map { $0 < today } == true)
+            let dueSoon = !overdue && deadline.map { $0 < cutoff } == true
+            let video = isVideoReview(title: task.summary, category: task.category)
+            switch filter {
+            case .all: break
+            case .videoReview: guard video else { return nil }
+            case .dueSoon: guard dueSoon else { return nil }
+            case .overdue: guard overdue else { return nil }
+            }
+            let priority = overdue ? 0 : dueSoon ? 1 : video ? 2 : 3
+            return (priority, deadline ?? .distantFuture, index, choice)
+        }.sorted { ($0.0, $0.1, $0.2) < ($1.0, $1.1, $1.2) }.map { $0.3 }
     }
 
     static func additionalCalendarTasks(_ tasks: [ServerTask], pastEvents: [DayFeed.Event] = [],
@@ -55,7 +109,7 @@ enum TaskPlanning {
         let listed = tasks.compactMap { task -> UnscheduledTask? in
             guard seen.insert(task.id).inserted else { return nil }
             return UnscheduledTask(taskId: task.id, summary: task.title, deadlineDate: task.dueDay,
-                                   category: task.category, priority: task.priority)
+                                   category: task.category, priority: task.priority, isOverdue: task.isOverdue)
         }
         let returned = pastEvents.compactMap { event -> UnscheduledTask? in
             guard let id = event.taskId, seen.insert(id).inserted else { return nil }

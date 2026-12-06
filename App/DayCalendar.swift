@@ -21,6 +21,7 @@ struct DayCalendar: View {
     @State private var localFeed: TaskPlanning.DayFeed?
     @State private var taskFeed: TaskPlanning.DayFeed?
     @State private var pickerTime = Date.now
+    @State private var taskFilter: TaskPlanning.CalendarTaskFilter = .all
     @State private var recentlyPlaced: [Int: Date] = [:]
     @State private var recentlyCompleted: Set<Int> = []
     @Environment(\.scenePhase) private var scenePhase
@@ -245,6 +246,7 @@ struct DayCalendar: View {
             HStack {
                 Spacer()
                 Button("やること", systemImage: "checklist") {
+                    pickerTime = .now
                     if usesTaskColumn { showTaskColumn.toggle() }
                     else { showTasks = true }
                 }
@@ -333,7 +335,7 @@ struct DayCalendar: View {
         }
         .sheet(isPresented: $showTasks) {
             CalendarTaskSheet(day: day, tasks: availableTasks, pastEvents: pastTaskEvents,
-                              hiddenTasks: hiddenTasks, taskList: taskChanges,
+                              hiddenTasks: hiddenTasks, now: pickerTime, filter: $taskFilter, taskList: taskChanges,
                               loading: loading,
                               error: taskFeed == nil ? localError : nil,
                               completionError: completionError, completing: completingTask,
@@ -483,34 +485,32 @@ struct DayCalendar: View {
     }
 
     private var taskColumn: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let page = taskChanges.page(for: .open)
+        let choices = TaskPlanning.calendarTaskChoices(availableTasks, listed: page.tasks,
+                                                       pastEvents: pastTaskEvents, hidden: hiddenTasks,
+                                                       filter: taskFilter, now: pickerTime)
+        return VStack(alignment: .leading, spacing: 4) {
             Text("やること").font(.headline).padding([.top, .horizontal], 12)
             Text("タスク名を長押しして時間枠へ移動").font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("calendar-drag-instructions")
                 .padding(.horizontal, 12)
+            Picker("タスクの絞り込み", selection: $taskFilter) {
+                ForEach(TaskPlanning.CalendarTaskFilter.allCases) { filter in
+                    Text(filter.rawValue).tag(filter)
+                }
+            }
+            .pickerStyle(.menu)
+            .padding(.horizontal, 8)
             List {
                 if let completionError { Text(completionError).font(.footnote).foregroundStyle(.secondary) }
                 if taskFeed == nil, let localError { Text(localError).font(.footnote) }
                 else if loading && taskFeed == nil { ProgressView() }
-                else if availableTasks.isEmpty {
-                    Text("未配置のタスクはありません").foregroundStyle(.secondary)
+                else if choices.isEmpty && !page.loading && page.nextOffset == nil && page.message == nil {
+                    Text("該当するタスクはありません").foregroundStyle(.secondary)
                 }
-                ForEach(availableTasks) { task in
-                    VStack(alignment: .leading, spacing: 4) {
-                        ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
-                        if let category = task.category, !category.isEmpty {
-                            Label(category, systemImage: "circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(categoryTint(category))
-                        }
-                        if let deadline = task.deadlineDate {
-                            Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .modifier(CalendarDragTarget(title: task.summary, payload: "lifecore-calendar-new:\(task.id)",
-                        duration: TaskPlanning.defaultPlacementDuration, open: { choose(task) },
-                        previewDrag: previewDrag, finishDrag: finishDrag))
+                ForEach(choices) { choice in
+                    let task = choice.task
+                    taskColumnRow(choice)
                     .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
                     .swipeActions(edge: .leading, allowsFullSwipe: false) {
                         Button("完了", systemImage: "checkmark") { completeCalendarTask(task) }
@@ -518,15 +518,26 @@ struct DayCalendar: View {
                             .disabled(completingTask || dropInProgress)
                     }
                 }
-                CalendarAdditionalTaskRows(model: taskChanges, pastEvents: pastTaskEvents, excluded: hiddenTasks.union(availableTasks.map(\.id)),
-                                           completing: completingTask || dropInProgress,
-                                           choose: { choose($0, allowsRescheduling: true) },
-                                           complete: completeCalendarTask)
+                CalendarTaskPageControls(model: taskChanges)
             }
             .listStyle(.plain)
         }
         .frame(width: 200)
         .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    @ViewBuilder
+    private func taskColumnRow(_ choice: TaskPlanning.CalendarTaskChoice) -> some View {
+        let task = choice.task
+        let label = CalendarTaskChoiceTitle(task: task, categoryColor: task.category.map(categoryTint))
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        if choice.allowsRescheduling {
+            Button { choose(task, allowsRescheduling: true) } label: { label }
+        } else {
+            label.modifier(CalendarDragTarget(title: task.summary, payload: "lifecore-calendar-new:\(task.id)",
+                            duration: TaskPlanning.defaultPlacementDuration, open: { choose(task) },
+                            previewDrag: previewDrag, finishDrag: finishDrag))
+        }
     }
 
     private func categoryTint(_ category: String) -> Color {
@@ -756,8 +767,7 @@ struct DayCalendar: View {
     }
 
     private func defaultEventColor(_ item: ScheduleItem) -> Color {
-        if item.taskCategory?.contains("動画チェック") == true || item.title.contains("動画チェック")
-            || item.title.contains("社内確認・受領確認") { return .orange }
+        if TaskPlanning.isVideoReview(title: item.title, category: item.taskCategory) { return .orange }
         return item.isDeadline == true ? .red : .accentColor
     }
 
@@ -1167,43 +1177,36 @@ struct DayCalendar: View {
     }
 }
 
-private struct CalendarAdditionalTaskRows: View {
+private struct CalendarTaskChoiceTitle: View {
+    let task: TaskPlanning.UnscheduledTask
+    var categoryColor: Color? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
+            if let category = task.category, !category.isEmpty {
+                Label(category, systemImage: "circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(categoryColor ?? .secondary)
+            }
+            if let deadline = task.deadlineDate {
+                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+private struct CalendarTaskPageControls: View {
     @ObservedObject var model: ServerTaskListModel
-    let pastEvents: [TaskPlanning.DayFeed.Event]
-    let excluded: Set<Int>
-    let completing: Bool
-    let choose: (TaskPlanning.UnscheduledTask) -> Void
-    let complete: (TaskPlanning.UnscheduledTask) -> Void
 
     var body: some View {
         let page = model.page(for: .open)
-        let tasks = TaskPlanning.additionalCalendarTasks(page.tasks, pastEvents: pastEvents, excluding: excluded)
-        if !tasks.isEmpty || page.loading || page.message != nil || page.nextOffset != nil {
-            Section("一覧のその他のタスク") {
-                ForEach(tasks) { task in
-                    Button { choose(task) } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ImportantTaskTitle(title: task.summary, important: task.priority == "高")
-                                .foregroundStyle(.primary)
-                            if let deadline = task.deadlineDate {
-                                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                        Button("完了", systemImage: "checkmark") { complete(task) }
-                            .tint(.green)
-                            .disabled(completing)
-                    }
-                }
-                if page.loading {
-                    ProgressView("一覧のタスクを取得中")
-                } else if page.message != nil {
-                    Button("一覧のタスクを再読み込み") { Task { await model.refresh(.open) } }
-                } else if page.nextOffset != nil {
-                    Button("さらに表示") { Task { await model.loadMore(.open) } }
-                }
-            }
+        if page.loading {
+            ProgressView("一覧のタスクを取得中")
+        } else if page.message != nil {
+            Button("一覧のタスクを再読み込み") { Task { await model.refresh(.open) } }
+        } else if page.nextOffset != nil {
+            Button("さらに表示") { Task { await model.loadMore(.open) } }
         }
     }
 }
@@ -1213,6 +1216,8 @@ private struct CalendarTaskSheet: View {
     let tasks: [TaskPlanning.UnscheduledTask]
     let pastEvents: [TaskPlanning.DayFeed.Event]
     let hiddenTasks: Set<Int>
+    let now: Date
+    @Binding var filter: TaskPlanning.CalendarTaskFilter
     @ObservedObject var taskList: ServerTaskListModel
     let loading: Bool
     let error: String?
@@ -1230,22 +1235,29 @@ private struct CalendarTaskSheet: View {
     }
 
     var body: some View {
+        let page = taskList.page(for: .open)
+        let choices = TaskPlanning.calendarTaskChoices(tasks, listed: page.tasks, pastEvents: pastEvents,
+                                                       hidden: hiddenTasks, filter: filter, now: now)
         NavigationStack {
             List {
+                Picker("タスクの絞り込み", selection: $filter) {
+                    ForEach(TaskPlanning.CalendarTaskFilter.allCases) { filter in
+                        Text(filter.rawValue).tag(filter)
+                    }
+                }
+                .pickerStyle(.menu)
                 if let completionError { Text(completionError).foregroundStyle(.secondary) }
                 if let error { Text(error).foregroundStyle(.secondary) }
-                else if loading && tasks.isEmpty { ProgressView("タスクを取得中") }
-                else if tasks.isEmpty { Text("予定に入れていないタスクはありません").foregroundStyle(.secondary) }
-                ForEach(tasks) { task in
+                else if loading && choices.isEmpty { ProgressView("タスクを取得中") }
+                else if choices.isEmpty && !page.loading && page.nextOffset == nil && page.message == nil {
+                    Text("該当するタスクはありません").foregroundStyle(.secondary)
+                }
+                ForEach(choices) { choice in
+                    let task = choice.task
                     Button {
-                        selection = .init(task: task)
+                        selection = .init(task: task, allowsRescheduling: choice.allowsRescheduling)
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ImportantTaskTitle(title: task.summary, important: task.priority == "高").foregroundStyle(.primary)
-                            if let deadline = task.deadlineDate {
-                                Text("期限 " + deadline).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                        CalendarTaskChoiceTitle(task: task)
                     }
                     .swipeActions(edge: .leading, allowsFullSwipe: false) {
                         Button("完了", systemImage: "checkmark") { complete(task) }
@@ -1253,9 +1265,7 @@ private struct CalendarTaskSheet: View {
                             .disabled(completing)
                     }
                 }
-                CalendarAdditionalTaskRows(model: taskList, pastEvents: pastEvents, excluded: hiddenTasks.union(tasks.map(\.id)), completing: completing,
-                                           choose: { selection = .init(task: $0, allowsRescheduling: true) },
-                                           complete: complete)
+                CalendarTaskPageControls(model: taskList)
             }
             .navigationTitle("やること")
             .navigationBarTitleDisplayMode(.inline)

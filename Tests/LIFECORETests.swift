@@ -3,6 +3,52 @@ import WebKit
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    func testHomeLinksScheduleByTaskIDAndExcludesDeadlineMarkers() throws {
+        let start = try XCTUnwrap(JapanTime.day("2026-12-06"))
+        let slot = ScheduleItem(id: "task", title: "同名", start: start,
+                                end: start.addingTimeInterval(1800), allDay: false, linkedTaskID: 42)
+        let unrelated = ScheduleItem(id: "event", title: slot.title, start: start, end: slot.end, allDay: false)
+        var deadline = slot
+        deadline.isDeadline = true
+
+        XCTAssertEqual([slot, unrelated, deadline].compactMap(HomeData.taskScheduleID), [42])
+        XCTAssertNil(HomeData.scheduleLabel(for: []))
+        XCTAssertEqual(HomeData.scheduleLabel(for: [slot]), JapanTime.clock(start) + "〜" + JapanTime.clock(slot.end))
+    }
+
+    func testCalendarTaskFiltersSortAcrossFeedsAndKeepDateOnlyTasksThroughTheDueDay() throws {
+        let today = try XCTUnwrap(JapanTime.day("2026-12-06"))
+        let now = today.addingTimeInterval(14 * 3600)
+        let unplaced: [TaskPlanning.UnscheduledTask] = [
+            .init(taskId: 1, summary: "通常タスク", deadlineDate: nil),
+            .init(taskId: 2, summary: "今日が期限", deadlineDate: "2026-12-06"),
+            .init(taskId: 3, summary: "終了した時刻が期限", deadlineDate: "2026-12-06",
+                  deadlineAt: "2026-12-06T04:59:00Z"),
+            .init(taskId: 4, summary: "動画チェック", deadlineDate: nil),
+            .init(taskId: 5, summary: "動画チェック（配置済み）", deadlineDate: nil)
+        ]
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let listed = try decoder.decode([ServerTask].self, from: Data("""
+        [
+          {"id":4,"title":"動画チェック"},
+          {"id":6,"title":"社内確認・受領確認","due_day":"2026-12-05"},
+          {"id":7,"title":"３日後","due_day":"2026-12-09"},
+          {"id":8,"title":"４日後","due_day":"2026-12-10"}
+        ]
+        """.utf8))
+        func choices(_ filter: TaskPlanning.CalendarTaskFilter) -> [TaskPlanning.CalendarTaskChoice] {
+            TaskPlanning.calendarTaskChoices(unplaced, listed: listed, pastEvents: [], hidden: [5],
+                                             filter: filter, now: now)
+        }
+
+        XCTAssertEqual(choices(.all).map(\.id), [6, 3, 2, 7, 4, 8, 1])
+        XCTAssertEqual(choices(.videoReview).map(\.id), [6, 4])
+        XCTAssertEqual(choices(.overdue).map(\.id), [6, 3])
+        XCTAssertEqual(choices(.dueSoon).map(\.id), [2, 7])
+        XCTAssertEqual(choices(.videoReview).map(\.allowsRescheduling), [true, false])
+    }
+
     func testCalendarTaskPickerIncludesOpenListTasksWithoutDuplicates() throws {
         let unplaced = TaskPlanning.UnscheduledTask(taskId: 1, summary: "未配置", deadlineDate: nil)
         let decoder = JSONDecoder()
