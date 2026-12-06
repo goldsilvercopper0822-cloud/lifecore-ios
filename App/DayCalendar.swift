@@ -1317,7 +1317,7 @@ struct SchedulePlacement: View {
             Section {
                 DatePicker("開始", selection: Binding(get: { start }, set: { value in
                     editedDates = true
-                    moveStart(value)
+                    moveStart(to: value)
                 }))
                 DatePicker("終了", selection: Binding(get: { end }, set: { value in
                     editedDates = true
