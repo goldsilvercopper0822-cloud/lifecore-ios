@@ -46,15 +46,17 @@ enum TaskPlanning {
         var priority: String? = nil
         var completed: Bool? = nil
         var isOverdue: Bool? = nil
+        var workState: String? = nil
 
         var id: Int { taskId }
     }
 
     enum CalendarTaskFilter: String, CaseIterable, Identifiable {
-        case all = "すべて"
+        case active = "返答待ちを除く"
         case videoReview = "動画チェック"
         case dueSoon = "期限間近"
         case overdue = "期限切れ"
+        case waiting = "返答待ち"
 
         var id: Self { self }
     }
@@ -80,12 +82,17 @@ enum TaskPlanning {
         }
         let additional = additionalCalendarTasks(listed, pastEvents: pastEvents, excluding: seen)
             .map { CalendarTaskChoice(task: $0, allowsRescheduling: true) }
+        let listedStates = Dictionary(listed.compactMap { task in
+            task.effectiveWorkState.map { (task.id, $0) }
+        }, uniquingKeysWith: { first, _ in first })
         let calendar = JapanTime.calendar
         let today = calendar.startOfDay(for: now)
         let cutoff = calendar.date(byAdding: .day, value: 4, to: today) ?? today
 
         return (primary + additional).enumerated().compactMap { index, choice -> (Int, Date, Int, CalendarTaskChoice)? in
             let task = choice.task
+            let waiting = (task.workState ?? listedStates[task.id]) == ServerWorkState.waiting.rawValue
+            guard waiting == (filter == .waiting) else { return nil }
             let exact = CalendarConnection.Boundary(date: nil, dateTime: task.deadlineAt).parsed()
             let day = task.deadlineDate.flatMap(JapanTime.day)
             let deadline = exact ?? day
@@ -93,7 +100,7 @@ enum TaskPlanning {
             let dueSoon = !overdue && deadline.map { $0 < cutoff } == true
             let video = isVideoReview(title: task.summary, category: task.category)
             switch filter {
-            case .all: break
+            case .active, .waiting: break
             case .videoReview: guard video else { return nil }
             case .dueSoon: guard dueSoon else { return nil }
             case .overdue: guard overdue else { return nil }
@@ -109,12 +116,14 @@ enum TaskPlanning {
         let listed = tasks.compactMap { task -> UnscheduledTask? in
             guard seen.insert(task.id).inserted else { return nil }
             return UnscheduledTask(taskId: task.id, summary: task.title, deadlineDate: task.dueDay,
-                                   category: task.category, priority: task.priority, isOverdue: task.isOverdue)
+                                   category: task.category, priority: task.priority, isOverdue: task.isOverdue,
+                                   workState: task.effectiveWorkState)
         }
         let returned = pastEvents.compactMap { event -> UnscheduledTask? in
             guard let id = event.taskId, seen.insert(id).inserted else { return nil }
             return UnscheduledTask(taskId: id, summary: event.summary, deadlineDate: event.deadlineDate,
-                                   deadlineAt: event.deadlineAt, category: event.category, priority: event.priority)
+                                   deadlineAt: event.deadlineAt, category: event.category, priority: event.priority,
+                                   workState: event.workState)
         }
         return listed + returned
     }

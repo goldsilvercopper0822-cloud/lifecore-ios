@@ -260,40 +260,20 @@ struct CalendarDragTarget: ViewModifier {
     let open: () -> Void
     let previewDrag: (String, CGPoint?, TimeInterval, CalendarDragGrab?) -> Void
     let finishDrag: (String, CGPoint?) -> Void
-    @GestureState private var moving = false
+    var scheduledStart: Date? = nil
 
     func body(content: Content) -> some View {
         content
-            .contentShape(Rectangle())
+            .overlay {
+                CalendarItemPress(open: open, move: { origin, point in
+                    let grab = scheduledStart.map { CalendarDragGrab(location: origin, scheduledStart: $0) }
+                    previewDrag(title, point, duration, grab)
+                }, finish: { finishDrag(payload, $0) })
+                .accessibilityHidden(true)
+            }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { open() }
-            .gesture(
-                LongPressGesture(minimumDuration: 0.4)
-                    .sequenced(before: DragGesture(minimumDistance: 4, coordinateSpace: .global))
-                    .updating($moving) { value, moving, _ in
-                        if case .second(true, .some(_)) = value { moving = true }
-                    }
-                    .onChanged { value in
-                        if case .second(true, let drag?) = value {
-                            previewDrag(title, drag.location, duration, nil)
-                        }
-                    }
-                    .exclusively(before: TapGesture())
-                    .onEnded { value in
-                        switch value {
-                        case .first(.second(true, let drag?)):
-                            finishDrag(payload, drag.location)
-                        case .second:
-                            open()
-                        default:
-                            previewDrag(title, nil, duration, nil)
-                        }
-                    }
-            )
-            .onChange(of: moving) { _, moving in
-                if !moving { previewDrag(title, nil, duration, nil) }
-            }
     }
 }
 
@@ -305,18 +285,9 @@ struct CalendarWorkDrag: ViewModifier {
 
     func body(content: Content) -> some View {
         if item.taskCompleted != true && (Self.taskID(item) != nil || GoogleCalendarMove.canOffer(item)) {
-            let payload = "lifecore-calendar-move:" + item.id
-            let duration = item.end.timeIntervalSince(item.start)
-            content
-                .overlay {
-                    CalendarEventPress(open: { openEvent(item) }, move: { origin, point in
-                        previewDrag(item.title, point, duration, .init(location: origin, scheduledStart: item.start))
-                    }, finish: { finishDrag(payload, $0) })
-                    .accessibilityHidden(true)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { openEvent(item) }
+            content.modifier(CalendarDragTarget(title: item.title, payload: "lifecore-calendar-move:" + item.id,
+                duration: item.end.timeIntervalSince(item.start), open: { openEvent(item) },
+                previewDrag: previewDrag, finishDrag: finishDrag, scheduledStart: item.start))
         } else {
             Button { openEvent(item) } label: { content }
                 .buttonStyle(.plain)
@@ -338,8 +309,8 @@ struct CalendarWorkDrag: ViewModifier {
     }
 }
 
-/// Lets the scroll view handle motion until a single finger has deliberately held an event.
-private struct CalendarEventPress: UIViewRepresentable {
+/// Lets the surrounding scroll view or list handle quick swipes while keeping press-and-drag.
+private struct CalendarItemPress: UIViewRepresentable {
     let open: () -> Void
     let move: (CGPoint, CGPoint) -> Void
     let finish: (CGPoint?) -> Void

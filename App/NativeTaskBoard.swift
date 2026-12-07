@@ -8,7 +8,6 @@ struct NativeTaskBoard: View {
     @StateObject private var server = ServerTaskListModel()
     @State private var editing: ServerTask?
     @State private var detailTask: ServerTask?
-    @State private var detailStateTask: ServerTask?
     @State private var taxonomy: ServerTasks.Taxonomy?
     @State private var proposedState: ServerWorkState?
     @State private var dropTarget: ServerWorkState?
@@ -110,20 +109,7 @@ struct NativeTaskBoard: View {
             let task = server.page(for: .open).tasks.first { $0.id == snapshot.id } ?? snapshot
             NavigationStack {
                 List {
-                    if let owner = task.owner, !owner.isEmpty {
-                        LabeledContent("担当", value: owner)
-                    }
-                    if task.workRevision != nil {
-                        Button { detailStateTask = task } label: {
-                            LabeledContent("状態", value: task.stateLabel)
-                        }
-                    }
-                    SavedTaskEditor(task: task, taxonomy: taxonomy) {
-                        await server.refresh(.open)
-                    }
-                }
-                .sheet(item: $detailStateTask) { stateTask in
-                    TaskStateEditor(task: stateTask) { _ in
+                    SavedTaskEditor(task: task, taxonomy: taxonomy) { _ in
                         await server.refresh(.open)
                     }
                 }
@@ -330,16 +316,51 @@ private struct BoardSettingsSheet: View {
     }
 }
 
+struct TaskWorkStateDraft {
+    var state: ServerWorkState
+    var reason = ""
+    var person = ""
+    var hasReviewDate = false
+    var reviewDate = Date.now
+
+    func update(revision: Int) -> TaskPlanning.WorkUpdate {
+        let review = hasReviewDate ? TaskPlanning.dayString(reviewDate) : nil
+        return .init(
+            expectedRevision: revision, state: state.rawValue,
+            waitingReason: state == .waiting ? reason : nil,
+            waitingFor: state == .waiting ? person : nil,
+            followUpDate: state == .waiting ? review : nil,
+            holdReason: state == .onHold ? reason : nil,
+            reviewDate: state == .onHold ? review : nil
+        )
+    }
+}
+
+struct TaskWorkStateNotes: View {
+    let current: ServerWorkState
+    @Binding var draft: TaskWorkStateDraft
+
+    var body: some View {
+        if draft.state != current {
+            if draft.state == .waiting { TextField("返答を待っている相手", text: $draft.person) }
+            if draft.state == .waiting || draft.state == .onHold {
+                TextField(draft.state == .waiting ? "返答待ちの理由" : "作業保留の理由", text: $draft.reason)
+                Toggle("確認日を指定", isOn: $draft.hasReviewDate)
+                if draft.hasReviewDate { DatePicker("確認日", selection: $draft.reviewDate, displayedComponents: .date) }
+            }
+            if draft.state == .completed {
+                Text("内容を確認して完了にしてください。").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 struct TaskStateEditor: View {
     let task: ServerTask
     let didSave: (ServerWorkState) async -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var state: ServerWorkState
-    @State private var reason = ""
-    @State private var person = ""
-    @State private var hasReviewDate = false
-    @State private var reviewDate = Date.now
+    @State private var draft: TaskWorkStateDraft
     @State private var saving = false
     @State private var needsReload = false
     @State private var error: String?
@@ -347,27 +368,20 @@ struct TaskStateEditor: View {
     init(task: ServerTask, initialState: ServerWorkState? = nil, didSave: @escaping (ServerWorkState) async -> Void) {
         self.task = task
         self.didSave = didSave
-        _state = State(initialValue: initialState ?? task.workState)
+        _draft = State(initialValue: .init(state: initialState ?? task.workState))
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 ImportantTaskTitle(title: task.title, important: task.important).font(.headline)
-                Picker("状態", selection: $state) {
-                    ForEach(ServerWorkState.allCases) { state in Text(state.title).tag(state) }
-                }
-                if state != task.workState {
-                    if state == .waiting { TextField("返答を待っている相手", text: $person) }
-                    if state == .waiting || state == .onHold {
-                        TextField(state == .waiting ? "返答待ちの理由" : "作業保留の理由", text: $reason)
-                        Toggle("確認日を指定", isOn: $hasReviewDate)
-                        if hasReviewDate { DatePicker("確認日", selection: $reviewDate, displayedComponents: .date) }
+                Group {
+                    Picker("状態", selection: $draft.state) {
+                        ForEach(ServerWorkState.allCases) { state in Text(state.title).tag(state) }
                     }
-                    if state == .completed {
-                        Text("内容を確認して完了にしてください。").font(.footnote).foregroundStyle(.secondary)
-                    }
+                    TaskWorkStateNotes(current: task.workState, draft: $draft)
                 }
+                    .disabled(saving || needsReload)
 
                 if let error { Text(error).foregroundStyle(.secondary) }
                 if saving { ProgressView("保存中") }
@@ -378,7 +392,7 @@ struct TaskStateEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") { Task { await save() } }
-                        .disabled(saving || needsReload || task.workRevision == nil || state == task.workState)
+                        .disabled(saving || needsReload || task.workRevision == nil || draft.state == task.workState)
                 }
             }
         }
@@ -387,20 +401,12 @@ struct TaskStateEditor: View {
     }
 
     private func save() async {
-        guard let revision = task.workRevision, !saving, !needsReload, state != task.workState else { return }
+        guard let revision = task.workRevision, !saving, !needsReload, draft.state != task.workState else { return }
         saving = true
         error = nil
         defer { saving = false }
-        let target = state
-        let review = hasReviewDate ? TaskPlanning.dayString(reviewDate) : nil
-        let update = TaskPlanning.WorkUpdate(
-            expectedRevision: revision, state: target.rawValue,
-            waitingReason: target == .waiting ? reason : nil,
-            waitingFor: target == .waiting ? person : nil,
-            followUpDate: target == .waiting ? review : nil,
-            holdReason: target == .onHold ? reason : nil,
-            reviewDate: target == .onHold ? review : nil
-        )
+        let target = draft.state
+        let update = draft.update(revision: revision)
         do {
             try await TaskPlanning.changeState(task.id, update: update)
             await didSave(target)

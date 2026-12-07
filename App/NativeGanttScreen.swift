@@ -145,7 +145,7 @@ struct NativeGanttScreen: View {
         .sheet(item: $editing) { task in
             NavigationStack {
                 List {
-                    SavedTaskEditor(task: task, taxonomy: taxonomy) { await load() }
+                    SavedTaskEditor(task: task, taxonomy: taxonomy) { _ in await load() }
                 }
                 .navigationTitle("タスク詳細")
                 .toolbar {

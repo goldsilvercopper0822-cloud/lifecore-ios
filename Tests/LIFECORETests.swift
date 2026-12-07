@@ -42,11 +42,74 @@ final class LIFECORETests: XCTestCase {
                                              filter: filter, now: now)
         }
 
-        XCTAssertEqual(choices(.all).map(\.id), [6, 3, 2, 7, 4, 8, 1])
+        XCTAssertEqual(choices(.active).map(\.id), [6, 3, 2, 7, 4, 8, 1])
         XCTAssertEqual(choices(.videoReview).map(\.id), [6, 4])
         XCTAssertEqual(choices(.overdue).map(\.id), [6, 3])
         XCTAssertEqual(choices(.dueSoon).map(\.id), [2, 7])
         XCTAssertEqual(choices(.videoReview).map(\.allowsRescheduling), [true, false])
+    }
+
+    func testCalendarTaskPickerHidesWaitingTasksUntilTheirFilterIsSelected() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let feed = try decoder.decode(TaskPlanning.DayFeed.self, from: Data("""
+        {
+          "items":[{"id":"task-4","summary":"以前の予定","start":{"date":"2026-12-06"},"end":{"date":"2026-12-07"},
+                    "marker":false,"task_id":4,"work_state":"waiting"}],
+          "unscheduled":[{"task_id":1,"summary":"動画チェック","deadline_date":"2026-12-07","work_state":"waiting"},
+                         {"task_id":2,"summary":"古い形式"},
+                         {"task_id":3,"summary":"通常のタスク","work_state":"in_progress"}],
+          "unscheduled_count":3
+        }
+        """.utf8))
+        let listed = try decoder.decode([ServerTask].self, from: Data("""
+        [
+          {"id":2,"title":"古い形式","effective_work_state":"waiting"},
+          {"id":5,"title":"一覧由来","effective_work_state":"waiting"}
+        ]
+        """.utf8))
+        let now = try XCTUnwrap(JapanTime.day("2026-12-08"))
+        func ids(_ filter: TaskPlanning.CalendarTaskFilter) -> [Int] {
+            TaskPlanning.calendarTaskChoices(feed.unscheduled, listed: listed, pastEvents: feed.items,
+                                             hidden: [], filter: filter, now: now).map(\.id)
+        }
+        XCTAssertEqual(ids(.active), [3])
+        XCTAssertEqual(ids(.videoReview), [])
+        XCTAssertEqual(ids(.overdue), [])
+        XCTAssertEqual(Set(ids(.waiting)), Set([1, 2, 4, 5]))
+    }
+
+    func testTaskDetailsDecodeTheWorkRevisionAndImportanceIDFromTheServer() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let snapshot = try decoder.decode(SavedTaskEditor.Snapshot.self, from: Data("""
+        {"task":{"id":42,"title":"確認","approved":true,"effective_work_state":"in_progress","work_revision":7},
+         "plan":{"priority":"未設定","category":"","project":""},
+         "description":"","signature":"fixture","restore_validation_only":false}
+        """.utf8))
+        let importance = try decoder.decode(QuickImportantButton.Importance.self,
+                                            from: Data(#"{"task_id":42,"important":true,"revision":3}"#.utf8))
+        XCTAssertEqual(snapshot.task.workRevision, 7)
+        XCTAssertEqual(importance.taskId, snapshot.task.id)
+        XCTAssertTrue(importance.important)
+    }
+
+    func testTaskStateEditsSendOnlyTheNotesForTheSelectedState() throws {
+        let date = try XCTUnwrap(JapanTime.day("2026-12-08"))
+        var draft = TaskWorkStateDraft(state: .waiting, reason: "確認依頼", person: "担当者",
+                                       hasReviewDate: true, reviewDate: date)
+        let waiting = draft.update(revision: 7)
+        XCTAssertEqual(waiting.expectedRevision, 7)
+        XCTAssertEqual(waiting.waitingFor, "担当者")
+        XCTAssertEqual(waiting.followUpDate, "2026-12-08")
+        XCTAssertNil(waiting.holdReason)
+
+        draft.state = .onHold
+        let held = draft.update(revision: 8)
+        XCTAssertNil(held.waitingFor)
+        XCTAssertNil(held.followUpDate)
+        XCTAssertEqual(held.holdReason, "確認依頼")
+        XCTAssertEqual(held.reviewDate, "2026-12-08")
     }
 
     func testCalendarTaskPickerIncludesOpenListTasksWithoutDuplicates() throws {

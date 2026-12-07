@@ -192,6 +192,26 @@ final class TopNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testCalendarTaskLeftSwipeOffersCompletion() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
+        app.launch()
+
+        let calendar = app.buttons.matching(identifier: "カレンダー").firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        calendar.tap()
+        let row = app.buttons["calendar-unscheduled-424242"]
+        if !row.waitForExistence(timeout: 4) {
+            app.buttons["day-calendar-tasks"].tap()
+        }
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        XCTAssertTrue(app.buttons["完了"].waitForExistence(timeout: 5))
+        XCTAssertTrue(row.exists)
+    }
+
+    @MainActor
     func testCalendarUsesTheScreenWidthAndShowsEventTitles() {
         continueAfterFailure = false
         let app = XCUIApplication()

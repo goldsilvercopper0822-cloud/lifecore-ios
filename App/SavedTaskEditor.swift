@@ -6,24 +6,11 @@ struct CalendarLinkedTaskEditor: View {
     @State private var task: ServerTask?
     @State private var taxonomy: ServerTasks.Taxonomy?
     @State private var error: String?
-    @State private var stateTask: ServerTask?
 
     var body: some View {
         List {
             if let task {
-                Section {
-                    if task.workRevision != nil {
-                        Button { stateTask = task } label: {
-                            LabeledContent("状態", value: task.stateLabel)
-                        }
-                    } else {
-                        LabeledContent("状態", value: task.stateLabel)
-                    }
-                    if let owner = task.owner, !owner.isEmpty {
-                        LabeledContent("担当", value: owner)
-                    }
-                }
-                SavedTaskEditor(task: task, taxonomy: taxonomy) {
+                SavedTaskEditor(task: task, taxonomy: taxonomy) { _ in
                     await load()
                     didSave()
                 }
@@ -33,12 +20,6 @@ struct CalendarLinkedTaskEditor: View {
                 Button("再読み込み") { Task { await load() } }
             } else if task == nil {
                 ProgressView()
-            }
-        }
-        .sheet(item: $stateTask) { task in
-            TaskStateEditor(task: task) { _ in
-                await load()
-                didSave()
             }
         }
         .navigationTitle("タスク詳細")
@@ -63,7 +44,7 @@ struct CalendarLinkedTaskEditor: View {
 struct SavedTaskEditor: View {
     let task: ServerTask
     let taxonomy: ServerTasks.Taxonomy?
-    let didSave: () async -> Void
+    let didSave: (ServerWorkState?) async -> Void
 
     @State private var snapshot: Snapshot?
     @State private var planning: TaskPlanning.Detail?
@@ -75,8 +56,11 @@ struct SavedTaskEditor: View {
     @State private var showReload = false
     @State private var error: String?
     @State private var requestID = UUID()
+    @State private var submittedDraft: Draft?
+    @State private var work = TaskWorkStateDraft(state: .notStarted)
+    @State private var savedState: ServerWorkState?
 
-    enum Field { case title, description, deadline, priority, category, project }
+    enum Field { case state, title, description, deadline, priority, category, project }
     @State private var field: Field?
 
     private var canEdit: Bool {
@@ -84,7 +68,25 @@ struct SavedTaskEditor: View {
             snapshot?.restoreValidationOnly != true
     }
 
+    private var currentState: ServerWorkState {
+        savedState ?? snapshot.flatMap { ServerWorkState(rawValue: $0.task.effectiveWorkState) } ?? task.workState
+    }
+
+    private var workRevision: Int? { snapshot?.task.workRevision ?? task.workRevision }
+
+    private var canEditState: Bool {
+        workRevision != nil && !loading && !saving && !needsReload && snapshot?.task.approved != false &&
+            snapshot?.restoreValidationOnly != true
+    }
+
     var body: some View {
+        Section {
+            if let owner = snapshot?.task.owner ?? task.owner, !owner.isEmpty {
+                LabeledContent("担当", value: owner)
+            }
+            stateRow
+        }
+        .task(id: task.id) { await load() }
         Section {
             fieldRow(.title, "タスク名", value: snapshot == nil ? task.title : original.title) {
                 TextField("タスク名", text: $draft.title)
@@ -109,9 +111,10 @@ struct SavedTaskEditor: View {
                 }
             }
             QuickImportantButton(taskID: task.id) {
-                await didSave()
                 await load()
+                await didSave(nil)
             }
+            .disabled(field != nil)
             fieldRow(.priority, "重要度", value: snapshot == nil ? task.priority : original.priority) {
                 Picker("重要度", selection: $draft.priority) {
                     ForEach(["未設定", "低", "中", "高"], id: \.self) { Text($0).tag($0) }
@@ -138,39 +141,31 @@ struct SavedTaskEditor: View {
             }
         }
         TaskTagsSection(task: task)
-        if snapshot?.task.approved == true && snapshot?.restoreValidationOnly != true && !task.completed {
+        if snapshot?.task.approved == true && snapshot?.restoreValidationOnly != true && currentState != .completed {
             TaskAttentionSettings(taskID: task.id).id(task.id)
         }
         if #available(iOS 26.0, *) {
             let currentPlanning = planning?.id == task.id ? planning : nil
             TaskAlarmSection(taskKey: "server-\(task.id)", title: snapshot == nil ? task.title : original.title,
-                             start: alarmStart(currentPlanning?.scheduleAt), completed: task.completed,
+                             start: alarmStart(currentPlanning?.scheduleAt), completed: currentState == .completed,
                              startKnown: currentPlanning != nil)
                 .id(task.id)
         }
         Section {
-            if loading || saving { ProgressView(saving ? "保存中" : "タスクを取得中") }
-            if let error { Text(error).foregroundStyle(.secondary) }
-            if !loading && (snapshot == nil || needsReload) {
-                Button("再読み込み") {
-                    if draft != original && snapshot != nil { showReload = true }
-                    else { Task { await load() } }
+            if field == nil {
+                if loading { ProgressView("タスクを取得中") }
+                if let error { Text(error).foregroundStyle(.secondary) }
+                if !loading && (snapshot == nil || needsReload) { reloadButton }
+                if let snapshot, !snapshot.task.approved || snapshot.restoreValidationOnly == true {
+                    Text("このタスクは現在編集できません。").foregroundStyle(.secondary)
                 }
             }
-            if let snapshot, !snapshot.task.approved || snapshot.restoreValidationOnly == true {
-                Text("このタスクは現在編集できません。").foregroundStyle(.secondary)
-            }
         }
-        .confirmationDialog("入力した変更を破棄して再読み込みしますか？", isPresented: $showReload) {
-            Button("再読み込み", role: .destructive) { Task { await load() } }
-            Button("キャンセル", role: .cancel) {}
-        }
-        .onChange(of: draft) { _, _ in requestID = UUID() }
-        .task(id: task.id) { await load() }
         .task(id: task) {
             guard #available(iOS 26.0, *) else { return }
             planning = try? await TaskPlanning.detail(task.id)
         }
+        .interactiveDismissDisabled(saving)
     }
 
     private func deadlineShortcut(_ title: String, icon: String, days: Int) -> some View {
@@ -201,6 +196,35 @@ struct SavedTaskEditor: View {
     }
 
     @ViewBuilder
+    private var stateRow: some View {
+        Picker("状態", selection: Binding(
+            get: { field == .state ? work.state : currentState },
+            set: { selected in
+                guard canEditState, field == nil || field == .state else { return }
+                if field == nil {
+                    work = .init(state: selected)
+                    error = nil
+                    field = .state
+                } else {
+                    work.state = selected
+                }
+            }
+        )) {
+            ForEach(ServerWorkState.allCases) { state in Text(state.title).tag(state) }
+        }
+        .pickerStyle(.menu)
+        .disabled(!canEditState || (field != nil && field != .state))
+        .accessibilityIdentifier("task-field-state")
+
+        if field == .state {
+            TaskWorkStateNotes(current: currentState, draft: $work)
+                .environment(\.timeZone, JapanTime.zone)
+                .disabled(saving || needsReload)
+            editControls(canSave: canEditState && work.state != currentState, save: saveState)
+        }
+    }
+
+    @ViewBuilder
     private func fieldRow<Content: View>(
         _ target: Field, _ title: String, value: String?, @ViewBuilder content: @escaping () -> Content
     ) -> some View {
@@ -216,8 +240,8 @@ struct SavedTaskEditor: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(target == .description ? 3 : 2)
                     .multilineTextAlignment(.trailing)
-                if canEdit {
-                    Image(systemName: "chevron.right")
+                if canEdit || field == target {
+                    Image(systemName: field == target ? "chevron.down" : "chevron.right")
                         .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
             }
@@ -226,35 +250,45 @@ struct SavedTaskEditor: View {
         .buttonStyle(.plain)
         .disabled(!canEdit || field != nil)
         .accessibilityIdentifier("task-field-\(target)")
-        .sheet(isPresented: Binding(
-            get: { field == target },
-            set: { if !$0 && field == target { cancelEdit() } }
-        )) {
-            NavigationStack {
-                Form {
-                    Section { content().disabled(saving || needsReload) }
-                    if saving { ProgressView("保存中") }
-                    if let error { Text(error).foregroundStyle(.secondary) }
-                }
-                .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("キャンセル", action: cancelEdit).disabled(saving)
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("保存") { Task { await save() } }
-                            .disabled(!canEdit || draft == original ||
-                                      draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
-            .interactiveDismissDisabled(saving)
+        if field == target {
+            content()
+                .disabled(saving || needsReload)
+                .environment(\.timeZone, JapanTime.zone)
+            editControls(canSave: canEdit && draft != original &&
+                !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, save: save)
+        }
+    }
+
+    @ViewBuilder
+    private func editControls(canSave: Bool, save: @escaping () async -> Void) -> some View {
+        HStack {
+            Button("キャンセル", action: cancelEdit).disabled(saving)
+            Spacer()
+            Button("保存") { Task { await save() } }
+                .disabled(!canSave)
+                .accessibilityIdentifier("task-field-save")
+        }
+        .buttonStyle(.borderless)
+        if saving { ProgressView("保存中") }
+        if let error { Text(error).foregroundStyle(.secondary) }
+        if needsReload { reloadButton }
+    }
+
+    private var reloadButton: some View {
+        Button("再読み込み") {
+            if field != nil && (draft != original || work.state != currentState) { showReload = true }
+            else { Task { await load() } }
+        }
+        .disabled(loading || saving)
+        .confirmationDialog("入力した変更を破棄して再読み込みしますか？", isPresented: $showReload) {
+            Button("再読み込み", role: .destructive) { Task { await load() } }
+            Button("キャンセル", role: .cancel) {}
         }
     }
 
     private func cancelEdit() {
         draft = original
+        work = .init(state: currentState)
         field = nil
         if !needsReload { error = nil }
     }
@@ -293,14 +327,17 @@ struct SavedTaskEditor: View {
         do {
             let result: Snapshot = try await ServerTasks.send(path: endpoint)
             guard result.task.id == task.id else { throw ServerTasks.Failure.invalidResponse }
+            try Task.checkCancellation()
             let date = result.task.dueAt.flatMap { CalendarConnection.Boundary(date: nil, dateTime: $0).parsed() }
             let day = result.task.dueDate.flatMap(JapanTime.day)
             let value = Draft(title: result.task.title, description: result.description,
                               priority: result.plan.priority, category: result.plan.category, project: result.plan.project,
                               hasDeadline: date != nil || day != nil, hasClock: date != nil, due: date ?? day ?? .now)
             snapshot = result
+            savedState = nil
             draft = value
             original = value
+            submittedDraft = nil
             field = nil
             needsReload = false
             error = nil
@@ -309,12 +346,41 @@ struct SavedTaskEditor: View {
         }
     }
 
+    private func saveState() async {
+        guard canEditState, let revision = workRevision, work.state != currentState else { return }
+        saving = true
+        error = nil
+        defer { saving = false }
+        let target = work.state
+        do {
+            try await TaskPlanning.changeState(task.id, update: work.update(revision: revision))
+            await reloadAfterSave(state: target)
+        } catch let failure as ServerTasks.Failure {
+            if case .conflict = failure { needsReload = true }
+            error = failure.localizedDescription
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func reloadAfterSave(state: ServerWorkState? = nil) async {
+        field = nil
+        savedState = state
+        needsReload = true
+        await load()
+        await didSave(state)
+    }
+
     private func save() async {
         guard let snapshot, !saving, !needsReload, snapshot.task.approved,
               snapshot.restoreValidationOnly != true, draft != original else { return }
         saving = true
         error = nil
         defer { saving = false }
+        if submittedDraft != draft {
+            submittedDraft = draft
+            requestID = UUID()
+        }
         do {
             let deadline: [String: Any]
             let unchanged = original.hasDeadline == draft.hasDeadline &&
@@ -347,10 +413,7 @@ struct SavedTaskEditor: View {
                 path: endpoint, method: "PATCH", body: JSONSerialization.data(withJSONObject: body)
             )
             guard receipt.id == self.task.id else { throw ServerTasks.Failure.invalidResponse }
-            await didSave()
-            field = nil
-            self.snapshot = nil
-            await load()
+            await reloadAfterSave()
         } catch let failure as ServerTasks.Failure {
             if case .conflict = failure { needsReload = true }
             error = failure.localizedDescription
@@ -378,6 +441,7 @@ struct SavedTaskEditor: View {
             let title: String
             let approved: Bool
             let effectiveWorkState: String
+            let workRevision: Int?
             let owner: String?
             let waitingReason: String?
             let waitingFor: String?
@@ -435,8 +499,8 @@ struct ImportantTaskTitle: View {
 struct QuickImportantButton: View {
     let taskID: Int
     let didSave: () async -> Void
-    private struct Importance: Decodable {
-        let task_id: Int
+    struct Importance: Decodable {
+        let taskId: Int
         let important: Bool
         let revision: Int
     }
@@ -461,7 +525,7 @@ struct QuickImportantButton: View {
                       systemImage: important ? "flag.fill" : "flag")
                     .foregroundStyle(important ? Color.red : Color.accentColor)
             }
-            .disabled(saving || snapshot?.task_id != taskID)
+            .disabled(saving || snapshot?.taskId != taskID)
             if let error { Text(error).font(.caption).foregroundStyle(.secondary) }
         }
         .task(id: taskID) { await load() }
@@ -472,15 +536,17 @@ struct QuickImportantButton: View {
     private func load() async {
         do {
             let value: Importance = try await ServerTasks.send(path: endpoint)
-            guard !Task.isCancelled, value.task_id == taskID else { return }
+            try Task.checkCancellation()
+            guard value.taskId == taskID else { throw ServerTasks.Failure.invalidResponse }
             snapshot = value
+            error = nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }
     }
 
     private func toggle() async {
-        guard let snapshot, snapshot.task_id == taskID, !saving else { return }
+        guard let snapshot, snapshot.taskId == taskID, !saving else { return }
         saving = true
         error = nil
         defer { saving = false }
@@ -489,14 +555,14 @@ struct QuickImportantButton: View {
                                 request_id: UUID().uuidString.lowercased())
             let saved: Importance = try await ServerTasks.send(path: endpoint, method: "PATCH",
                 body: JSONEncoder().encode(update))
-            guard saved.task_id == taskID, saved.important == update.important else {
+            guard saved.taskId == taskID, saved.important == update.important else {
                 throw ServerTasks.Failure.invalidResponse
             }
             self.snapshot = saved
             await didSave()
         } catch {
-            self.error = error.localizedDescription
             await load()
+            self.error = error.localizedDescription
         }
     }
 }

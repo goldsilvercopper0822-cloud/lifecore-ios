@@ -21,7 +21,7 @@ struct DayCalendar: View {
     @State private var localFeed: TaskPlanning.DayFeed?
     @State private var taskFeed: TaskPlanning.DayFeed?
     @State private var pickerTime = Date.now
-    @State private var taskFilter: TaskPlanning.CalendarTaskFilter = .all
+    @State private var taskFilter: TaskPlanning.CalendarTaskFilter = .active
     @State private var recentlyPlaced: [Int: Date] = [:]
     @State private var recentlyCompleted: Set<Int> = []
     @Environment(\.scenePhase) private var scenePhase
@@ -511,12 +511,10 @@ struct DayCalendar: View {
                 ForEach(choices) { choice in
                     let task = choice.task
                     taskColumnRow(choice)
-                    .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
-                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                        Button("完了", systemImage: "checkmark") { completeCalendarTask(task) }
-                            .tint(.green)
-                            .disabled(completingTask || dropInProgress)
-                    }
+                        .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
+                        .modifier(CalendarTaskCompletionSwipe(disabled: completingTask || dropInProgress) {
+                            completeCalendarTask(task)
+                        })
                 }
                 CalendarTaskPageControls(model: taskChanges)
             }
@@ -1196,6 +1194,23 @@ private struct CalendarTaskChoiceTitle: View {
     }
 }
 
+private struct CalendarTaskCompletionSwipe: ViewModifier {
+    let disabled: Bool
+    let complete: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) { action }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) { action }
+    }
+
+    private var action: some View {
+        Button("完了", systemImage: "checkmark", action: complete)
+            .tint(.green)
+            .disabled(disabled)
+    }
+}
+
 private struct CalendarTaskPageControls: View {
     @ObservedObject var model: ServerTaskListModel
 
@@ -1259,11 +1274,8 @@ private struct CalendarTaskSheet: View {
                     } label: {
                         CalendarTaskChoiceTitle(task: task)
                     }
-                    .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                        Button("完了", systemImage: "checkmark") { complete(task) }
-                            .tint(.green)
-                            .disabled(completing)
-                    }
+                    .accessibilityIdentifier("calendar-unscheduled-\(task.id)")
+                    .modifier(CalendarTaskCompletionSwipe(disabled: completing) { complete(task) })
                 }
                 CalendarTaskPageControls(model: taskList)
             }

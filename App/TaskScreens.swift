@@ -21,7 +21,6 @@ struct TaskList: View {
     @State private var taxonomy: ServerTasks.Taxonomy?
     @State private var taxonomyUnavailable = false
     @State private var completionError: String?
-    @State private var stateEditing: ServerTask?
     @State private var revisedDetails: [Int: ServerTask] = [:]
     @State private var scheduling: ServerTask?
     @State private var selected: Selection?
@@ -245,21 +244,6 @@ struct TaskList: View {
                 }
             }
         }
-        .sheet(item: $stateEditing) { task in
-            TaskStateEditor(task: task) { updated in
-                do {
-                    let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(task.id)")
-                    guard current.id == task.id else { throw ServerTasks.Failure.invalidResponse }
-                    revisedDetails[task.id] = current
-                } catch {
-                    completionError = "状態は保存されました。詳細を再取得できなかったため、画面を更新してください。"
-                }
-                await server.refresh(task.completed ? .completed : .open, filter: filter)
-                if task.completed != (updated == .completed) {
-                    await server.refresh(updated == .completed ? .completed : .open, filter: filter)
-                }
-            }
-        }
         .sheet(item: $scheduling) { task in
             NavigationStack {
                 SchedulePlacement(task: .init(taskId: task.id, summary: task.title, deadlineDate: task.dueDay),
@@ -440,22 +424,18 @@ struct TaskList: View {
         let snapshotScope: TaskListScope = baseline.completed ? .completed : .open
         let task = server.page(for: snapshotScope, filter: filter).tasks.first { $0.id == snapshot.id } ?? baseline
         return List {
-            Section {
-                if task.workRevision != nil {
-                    Button { stateEditing = task } label: {
-                        HStack {
-                            LabeledContent("状態", value: task.stateLabel)
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
-                        }.contentShape(Rectangle())
+            SavedTaskEditor(task: task, taxonomy: taxonomy) { updated in
+                if let updated {
+                    do {
+                        let current: ServerTask = try await ServerTasks.send(path: "/api/tasks/\(task.id)")
+                        guard current.id == task.id else { throw ServerTasks.Failure.invalidResponse }
+                        revisedDetails[task.id] = current
+                    } catch {
+                        completionError = "状態は保存されました。詳細を再取得できなかったため、画面を更新してください。"
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("task-field-state")
-                } else {
-                    LabeledContent("状態", value: task.stateLabel)
+                    let updatedScope: TaskListScope = updated == .completed ? .completed : .open
+                    if updatedScope != snapshotScope { await server.refresh(updatedScope, filter: filter) }
                 }
-                if let owner = task.owner, !owner.isEmpty { LabeledContent("担当", value: owner) }
-            }
-            SavedTaskEditor(task: task, taxonomy: taxonomy) {
                 await server.refresh(snapshotScope, filter: filter)
             }
             if !task.completed {
