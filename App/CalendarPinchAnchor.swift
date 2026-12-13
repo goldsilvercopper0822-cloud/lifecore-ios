@@ -173,7 +173,7 @@ struct CalendarPinchAnchor: UIViewRepresentable {
             otherGestureRecognizer === scrollView?.panGestureRecognizer
         }
 
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard dragPoint == nil else { return false }
             if gestureRecognizer is UISwipeGestureRecognizer, let gesture {
                 return gesture.state != .began && gesture.state != .changed
