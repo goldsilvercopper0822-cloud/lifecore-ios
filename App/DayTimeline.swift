@@ -13,6 +13,14 @@ enum DayTimelineLayout {
         var id: String { item.id }
     }
 
+    static func initialHour(on day: Date, firstEventMinute: Double?, now: Date = .now) -> Int {
+        let calendar = JapanTime.calendar
+        if calendar.isDate(day, inSameDayAs: now) {
+            return max(0, calendar.component(.hour, from: now) - 1)
+        }
+        return firstEventMinute.map { max(0, min(23, Int($0 / 60)) - 1) } ?? 8
+    }
+
     static func events(_ items: [ScheduleItem], interval: DateInterval, minimumMinutes: Double = 25) -> [Event] {
         let dayEnd = interval.duration / 60
         let segments = items.filter { !$0.allDay }.compactMap { item -> (ScheduleItem, Double, Double)? in
@@ -59,6 +67,7 @@ struct DayTimeline: View {
     let day: Date
     let items: [ScheduleItem]
     let actuals: [CalendarActual]?
+    let scrollRequest: Int
     let openEvent: (ScheduleItem) -> Void
     let dropTask: (String, Date) -> Bool
     let eventColor: (ScheduleItem) -> Color
@@ -80,7 +89,7 @@ struct DayTimeline: View {
         let allDay = items.filter(\.allDay)
         let interval = JapanTime.calendar.dateInterval(of: .day, for: day)
         let events = interval.map { DayTimelineLayout.events(items, interval: $0) } ?? []
-        let firstHour = min(8, Int(events.first?.start ?? 480) / 60)
+        let firstEventMinute = JapanTime.calendar.isDateInToday(day) ? nil : events.first?.start
         VStack(spacing: 0) {
             if !allDay.isEmpty {
                 ScrollView(.horizontal) {
@@ -105,13 +114,25 @@ struct DayTimeline: View {
             GeometryReader { viewport in
                 ScrollViewReader { scroll in
                     timeline(events: events, width: viewport.size.width)
-                        .onChange(of: firstHour, initial: true) { _, hour in
-                            scroll.scrollTo(hour, anchor: .top)
+                        .onChange(of: firstEventMinute, initial: true) { _, minute in
+                            scroll.scrollTo(initialHour(firstEventMinute: minute), anchor: .top)
+                        }
+                        .onChange(of: scrollRequest) { _, _ in
+                            scroll.scrollTo(initialHour(firstEventMinute: firstEventMinute), anchor: .top)
                         }
                 }
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func initialHour(firstEventMinute: Double?) -> Int {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
+            return 8
+        }
+        #endif
+        return DayTimelineLayout.initialHour(on: day, firstEventMinute: firstEventMinute)
     }
 
     private func timeline(events: [DayTimelineLayout.Event], width: CGFloat) -> some View {
@@ -232,9 +253,16 @@ struct CalendarEventCard: View {
         VStack(alignment: .leading, spacing: 2) {
             ImportantTaskTitle(title: item.calendarDisplayTitle, important: item.calendarImportant,
                                completed: item.taskCompleted == true)
-                .font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(2)
+                .font((compact ? Font.caption2 : .caption).weight(.semibold)).lineLimit(showsTime ? 2 : 1)
             if showsTime {
-                Text(item.timeLabel).font(.caption2).foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    Text(item.timeLabel)
+                    if let source = item.calendarSource {
+                        Image(systemName: source.icon).accessibilityLabel(source.title)
+                    }
+                }
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             }
         }
         .padding(.horizontal, compact ? 4 : 6)

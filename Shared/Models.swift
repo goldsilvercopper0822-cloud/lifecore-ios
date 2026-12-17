@@ -18,6 +18,9 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     var fixedPlannerEdit: FixedPlannerEdit? = nil
     var taskCompleted: Bool? = nil
     var fixedPlannerTitleEdit: FixedPlannerEdit? = nil
+    var plannerKind: String? = nil
+    var travelLocation: String? = nil
+    var alarmSeries: String? = nil
 
     struct FixedPlannerEdit: Codable, Equatable {
         let revision: Int
@@ -46,6 +49,33 @@ struct ScheduleItem: Codable, Identifiable, Equatable {
     }
 
     var timeLabel: String { allDay ? "終日" : JapanTime.clock(start) }
+
+    enum CalendarSource {
+        case fixed, google, work
+
+        var title: String {
+            switch self {
+            case .fixed: return "LIFECOREの固定予定"
+            case .google: return "Googleカレンダー"
+            case .work: return "作業予定"
+            }
+        }
+
+        var icon: String {
+            switch self {
+            case .fixed: return "pin"
+            case .google: return "globe"
+            case .work: return "checklist"
+            }
+        }
+    }
+
+    var calendarSource: CalendarSource? {
+        if googleColorCalendar != nil || googleCalendar != nil { return .google }
+        if linkedTaskID != nil, isDeadline != true { return .work }
+        if plannerKind == "fixed" || fixedPlannerTitleEdit != nil { return .fixed }
+        return nil
+    }
 }
 
 enum JapanTime {
@@ -66,6 +96,11 @@ enum JapanTime {
             .month(.defaultDigits).day(.defaultDigits).weekday(.abbreviated))
     }
 
+    static func dayString(_ date: Date) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     static func day(_ value: String) -> Date? {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -79,15 +114,37 @@ enum JapanTime {
 
 enum AppRoute: Hashable {
     case today
+    case calendar
+    case addEvent
+    case addTask
+    case calendarEvent(id: String, day: String)
     case task(UUID)
     case serverTask(Int)
 
     init?(url: URL) {
         guard url.scheme == "lifecore", url.user == nil, url.password == nil,
-              url.port == nil, url.query == nil, url.fragment == nil else { return nil }
+              url.port == nil, url.fragment == nil else { return nil }
+        if url.host == "calendar-event" {
+            guard url.path.isEmpty,
+                  let fields = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                  fields.count == 2,
+                  let id = fields.first(where: { $0.name == "id" })?.value,
+                  !id.isEmpty, id.utf8.count <= 2048,
+                  let day = fields.first(where: { $0.name == "day" })?.value,
+                  JapanTime.day(day) != nil else { return nil }
+            self = .calendarEvent(id: id, day: day)
+            return
+        }
+        guard url.query == nil else { return nil }
         switch url.host {
         case "today" where url.path.isEmpty:
             self = .today
+        case "calendar" where url.path.isEmpty:
+            self = .calendar
+        case "add-event" where url.path.isEmpty:
+            self = .addEvent
+        case "add-task" where url.path.isEmpty:
+            self = .addTask
         case "task":
             guard url.pathComponents.count == 2,
                   let id = UUID(uuidString: url.pathComponents[1]) else { return nil }
@@ -103,6 +160,15 @@ enum AppRoute: Hashable {
     var url: URL {
         switch self {
         case .today: return URL(string: "lifecore://today")!
+        case .calendar: return URL(string: "lifecore://calendar")!
+        case .addEvent: return URL(string: "lifecore://add-event")!
+        case .addTask: return URL(string: "lifecore://add-task")!
+        case .calendarEvent(let id, let day):
+            var address = URLComponents()
+            address.scheme = "lifecore"
+            address.host = "calendar-event"
+            address.queryItems = [.init(name: "id", value: id), .init(name: "day", value: day)]
+            return address.url!
         case .task(let id): return URL(string: "lifecore://task/\(id.uuidString)")!
         case .serverTask(let id): return URL(string: "lifecore://server-task/\(id)")!
         }

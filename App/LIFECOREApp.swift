@@ -56,6 +56,7 @@ struct LIFECOREApp: App {
     @State private var unreadMessagePeople: Int?
     @State private var requestedTask: ServerTask?
     @State private var requestedNewTask = false
+    @State private var calendarRequest: CalendarOpenRequest?
     @State private var loadingTaskID: Int?
     @AppStorage("serverFocusTaskID") private var focusTaskID = 0
     @AppStorage("serverFocusEnd") private var focusReference = 0.0
@@ -241,6 +242,15 @@ struct LIFECOREApp: App {
                 model.syncFocusActivity()
                 if model.connected { await model.refreshCalendar() }
                 await ServerImportantNotifications.reconcile()
+            }
+            .task(id: scenePhase == .active && model.connected) {
+                guard scenePhase == .active, model.connected else { return }
+                var first = true
+                while !Task.isCancelled {
+                    await CalendarAlarmSync.shared.refresh(force: first)
+                    first = false
+                    try? await Task.sleep(for: .seconds(60))
+                }
             }
             .alert("LIFECORE", isPresented: Binding(
                 get: { model.alert != nil }, set: { if !$0 { model.alert = nil } }
@@ -458,7 +468,8 @@ struct LIFECOREApp: App {
                            openCalendar: { openSection(.calendar) }, addTask: openTaskCreation, openWeb: openWebPage)
             }
         case .today:
-            DayCalendar(model: model, active: service == .main && mainWeb == nil && utilityPage == nil && tab == .today)
+            DayCalendar(model: model, active: service == .main && mainWeb == nil && utilityPage == nil && tab == .today,
+                        openRequest: $calendarRequest)
         case .board:
             NavigationStack {
                 NativeTaskBoard(active: service == .main && mainWeb == nil && utilityPage == nil && tab == .board) {
@@ -534,6 +545,22 @@ struct LIFECOREApp: App {
         case .today:
             tab = .today
             showSchedule = true
+        case .calendar:
+            showSchedule = false
+            tab = .today
+            calendarRequest = .init(target: .today)
+        case .addEvent:
+            showSchedule = false
+            tab = .today
+            calendarRequest = .init(target: .newEvent)
+        case .addTask:
+            showSchedule = false
+            openTaskCreation()
+        case .calendarEvent(let id, let day):
+            guard let date = JapanTime.day(day) else { return }
+            showSchedule = false
+            tab = .today
+            calendarRequest = .init(target: .event(id, date))
         case .task(let id):
             tab = .tasks
             taskPath = NavigationPath()

@@ -1,5 +1,29 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import WidgetKit
+
+struct CalendarOpenRequest: Equatable {
+    enum Target: Equatable {
+        case today, newEvent
+        case event(String, Date)
+    }
+
+    let id = UUID()
+    let target: Target
+}
+
+/// The selected interval and the presentation have one identity, even on the first press.
+struct CalendarEventSlot: Identifiable {
+    let id = UUID()
+    let start: Date
+    let end: Date
+
+    init(day: Date, proposedStart: Date?) {
+        let date = proposedStart ?? JapanTime.calendar.startOfDay(for: day).addingTimeInterval(9 * 3600)
+        start = date
+        end = date.addingTimeInterval(proposedStart == nil ? 3600 : TaskPlanning.defaultPlacementDuration)
+    }
+}
 
 struct DayCalendar: View {
     private enum Display: String, CaseIterable {
@@ -9,9 +33,12 @@ struct DayCalendar: View {
     }
     @ObservedObject var model: AppModel
     let active: Bool
+    @Binding var openRequest: CalendarOpenRequest?
+    @State private var pendingEvent: CalendarOpenRequest.Target?
 
     @State private var day = JapanTime.calendar.startOfDay(for: .now)
     @State private var display: Display = .day
+    @State private var dayScrollRequest = 0
     @State private var googleEvents: [ScheduleItem] = []
     @State private var plannerEvents: [ScheduleItem] = []
     @State private var plannerError: String?
@@ -42,6 +69,9 @@ struct DayCalendar: View {
     @State private var dropError: String?
     @State private var dropSaved: Date?
     @StateObject private var taskChanges = ServerTaskListModel()
+    @ObservedObject private var journeys = CalendarJourneyStore.shared
+    @ObservedObject private var clocks = CalendarAlarmSync.shared
+    @State private var showJourneys = false
     @State private var completingTask = false
     @State private var completionError: String?
     @State private var dropSurface: CalendarDropSurface?
@@ -51,8 +81,7 @@ struct DayCalendar: View {
     @State private var displayedEvent: ScheduleItem?
     @State private var showTaskColumn = true
     @State private var placement: DropPlacement?
-    @State private var showNewEvent = false
-    @State private var proposedEventStart: Date?
+    @State private var newEventSlot: CalendarEventSlot?
     @State private var timelineZoom: CGFloat = 1
     @State private var showWorkActuals = false
     @State private var actuals: [CalendarActual] = []
@@ -74,6 +103,10 @@ struct DayCalendar: View {
     }
 
     private var calendarEvents: [ScheduleItem] {
+        sourceEvents + journeys.legs.map(\.block)
+    }
+
+    private var sourceEvents: [ScheduleItem] {
         let items = googleEvents + plannerEvents + (localFeed?.calendarItems(in: period) ?? [])
         let completed = recentlyCompleted.union(items.filter { $0.taskCompleted == true }.compactMap(\.linkedTaskID))
         return items.map { item in
@@ -128,7 +161,10 @@ struct DayCalendar: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Button("今日") { day = JapanTime.calendar.startOfDay(for: .now) }
+                Button("今日") {
+                    day = JapanTime.calendar.startOfDay(for: .now)
+                    dayScrollRequest += 1
+                }
                 Spacer()
                 Picker("カレンダーの表示", selection: $display) {
                     ForEach(Display.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -149,6 +185,8 @@ struct DayCalendar: View {
                         Text("この端末に保存された色を、共有の色が未設定の予定に反映します。")
                     }
                 }
+                Button("移動時間", systemImage: "tram") { showJourneys = true }
+                    .labelStyle(.iconOnly)
                 Button("予定を追加", systemImage: "plus") { openNewEvent(at: nil) }
                     .labelStyle(.iconOnly)
                 Link(destination: LIFECOREPanel.calendar.url) {
@@ -158,14 +196,15 @@ struct DayCalendar: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             if display != .month {
-                Button(showWorkActuals ? "実績を閉じる" : "実績を表示", systemImage: "checkmark.circle") {
-                    showWorkActuals.toggle()
-                    if showWorkActuals { inspectedEvent = nil }
+                Picker("表示内容", selection: $showWorkActuals) {
+                    Text("予定のみ").tag(false)
+                    Text("予定と実績").tag(true)
                 }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                .pickerStyle(.menu)
+                .font(.subheadline)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
                 if showWorkActuals, let actualError {
                     Button("実績の再取得｜" + actualError) { Task { await loadActuals(period) } }
                         .font(.caption).padding(.horizontal, 16)
@@ -208,6 +247,12 @@ struct DayCalendar: View {
                     .padding(.vertical, 5)
             }
             if loading { ProgressView().frame(maxWidth: .infinity).padding(4) }
+            if let message = journeys.message {
+                Text(message).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+            }
+            if let warning = clocks.warning {
+                Text(warning).font(.caption).foregroundStyle(.orange).padding(.horizontal)
+            }
             HStack(spacing: 0) {
                 if usesTaskColumn && showTaskColumn {
                     taskColumn
@@ -215,7 +260,8 @@ struct DayCalendar: View {
                 }
                 switch display {
                 case .day:
-                    DayTimeline(day: day, items: events, actuals: showWorkActuals ? actuals : nil, openEvent: inspect,
+                    DayTimeline(day: day, items: events, actuals: showWorkActuals ? actuals : nil,
+                                scrollRequest: dayScrollRequest, openEvent: inspect,
                                 dropTask: placeDroppedTask, eventColor: eventColor, updateDropSurface: { dropSurface = $0 },
                                 updateDropViewport: { dropViewport = $0 }, dragPoint: dragPosition, dragViewport: dropViewport,
                                 previewDrag: previewDrag, finishDrag: finishDrag, zoom: $timelineZoom, addAt: { openNewEvent(at: $0) }, swipePeriod: stepPeriod)
@@ -318,14 +364,49 @@ struct DayCalendar: View {
         .task(id: active ? period : nil) {
             if active { await load(period, reset: true) }
         }
+        .task(id: active ? openRequest : nil) {
+            guard active, let request = openRequest else { return }
+            openRequest = nil
+            pendingEvent = nil
+            displayedEvent = nil
+            inspectedEvent = nil
+            display = .day
+            switch request.target {
+            case .today:
+                day = JapanTime.calendar.startOfDay(for: .now)
+                dayScrollRequest += 1
+            case .newEvent:
+                day = JapanTime.calendar.startOfDay(for: .now)
+                openNewEvent(at: nil)
+            case .event(let id, let date):
+                day = date
+                if !revealEvent(id) { pendingEvent = request.target }
+            }
+        }
+        .onChange(of: events) { _, _ in
+            if case .event(let id, let date)? = pendingEvent, date == day, revealEvent(id) {
+                pendingEvent = nil
+            }
+        }
+        .onChange(of: day) { _, current in
+            if case .event(_, let date)? = pendingEvent, current != date { pendingEvent = nil }
+        }
         .task(id: active ? scheduleEnds.values.filter { $0 > pickerTime }.min() : nil) {
             guard active, let next = scheduleEnds.values.filter({ $0 > pickerTime }).min() else { return }
             do { try await Task.sleep(for: .seconds(max(0, next.timeIntervalSinceNow))) }
             catch { return }
             if !Task.isCancelled { pickerTime = max(next, .now) }
         }
-        .onChange(of: active) { _, active in if active { pickerTime = .now } }
-        .onChange(of: scenePhase) { _, phase in if phase == .active { pickerTime = .now } }
+        .onChange(of: active) { _, active in
+            guard active else { return }
+            pickerTime = .now
+            if display == .day && JapanTime.calendar.isDateInToday(day) { dayScrollRequest += 1 }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            pickerTime = .now
+            if active && display == .day && JapanTime.calendar.isDateInToday(day) { dayScrollRequest += 1 }
+        }
         .task(id: active && (showTasks || (usesTaskColumn && showTaskColumn))) {
             guard active, showTasks || (usesTaskColumn && showTaskColumn) else { return }
             #if DEBUG
@@ -344,12 +425,16 @@ struct DayCalendar: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showNewEvent) {
+        .sheet(isPresented: $showJourneys) {
+            NavigationStack { CalendarJourneySettings(store: journeys) }
+        }
+        .sheet(item: $newEventSlot) { slot in
             NavigationStack {
-                NewCalendarEvent(day: day, proposedStart: proposedEventStart, items: calendarEvents) { date in
-                    showNewEvent = false
+                NewCalendarEvent(slot: slot, items: calendarEvents) { date in
+                    newEventSlot = nil
                     refreshAfterSave(date)
                 }
+                .id(slot.id)
             }
         }
         .sheet(item: $placement) { selection in
@@ -389,9 +474,20 @@ struct DayCalendar: View {
         }
     }
 
+    private func revealEvent(_ id: String) -> Bool {
+        guard let item = events.first(where: { $0.id == id }) else { return false }
+        inspect(item)
+        return true
+    }
+
     private func inspect(_ event: ScheduleItem) {
-        if usesInspector { inspectedEvent = event }
-        else { displayedEvent = event }
+        var selected = event
+        if let leg = journeys.legs.first(where: { "journey:" + $0.key == event.id }) {
+            guard let original = sourceEvents.first(where: { $0.journeyKey == leg.id }) else { return }
+            selected = original
+        }
+        if usesInspector { inspectedEvent = selected }
+        else { displayedEvent = selected }
     }
 
     private func eventDetail(_ presented: ScheduleItem, close: @escaping () -> Void) -> some View {
@@ -457,6 +553,16 @@ struct DayCalendar: View {
                 if !event.allDay && event.end.timeIntervalSince(event.start) > 1 {
                     LabeledContent("終了", value: dateAndTime(event.end))
                 }
+            }
+            if let source = event.calendarSource {
+                LabeledContent("予定の種類", value: source.title)
+            }
+            if !event.allDay && event.isDeadline != true &&
+                (event.plannerKind == "fixed" || event.travelLocation != nil || journeys.legs.contains(where: { $0.id == event.journeyKey })) {
+                CalendarJourneyDetail(store: journeys, item: event)
+            }
+            if !event.allDay && (event.plannerKind == "fixed" || event.googleColorCalendar != nil) {
+                SavedCalendarAlarms(event: event).id(event.journeyKey)
             }
             Section("表示色") {
                 ForEach(EventDisplayColor.allCases) { entry in
@@ -759,6 +865,7 @@ struct DayCalendar: View {
     }
 
     private func eventColor(_ item: ScheduleItem) -> Color {
+        if item.id.hasPrefix("journey:") { return .teal }
         if item.taskCompleted == true { return .gray }
         let color = selectedColor(for: item)
         return color == .standard ? defaultEventColor(item) : color.color
@@ -766,7 +873,13 @@ struct DayCalendar: View {
 
     private func defaultEventColor(_ item: ScheduleItem) -> Color {
         if TaskPlanning.isVideoReview(title: item.title, category: item.taskCategory) { return .orange }
-        return item.isDeadline == true ? .red : .accentColor
+        if item.isDeadline == true { return .red }
+        switch item.calendarSource {
+        case .fixed: return .purple
+        case .google: return .teal
+        case .work: return .blue
+        case nil: return .accentColor
+        }
     }
 
     private func selectedColor(for item: ScheduleItem) -> EventDisplayColor {
@@ -915,8 +1028,7 @@ struct DayCalendar: View {
     }
 
     private func openNewEvent(at start: Date?) {
-        proposedEventStart = start
-        showNewEvent = true
+        newEventSlot = CalendarEventSlot(day: day, proposedStart: start)
     }
 
     private var periodSwipe: some Gesture {
@@ -1056,6 +1168,7 @@ struct DayCalendar: View {
         }
         #endif
         if reset {
+            journeys.update([])
             googleEvents = []
             plannerEvents = []
             localFeed = nil
@@ -1091,9 +1204,30 @@ struct DayCalendar: View {
         Task { try? await loadSharedColors(interval) }
         let googleResult = await google
         guard !Task.isCancelled, period == interval, requestID == request else { return }
+        let widgetGoogle: [ScheduleItem]?
         switch googleResult {
-        case .success(let items): googleEvents = items
-        case .failure(let error): googleError = error.localizedDescription
+        case .success(let items):
+            googleEvents = items
+            widgetGoogle = items.map { item in
+                var copy = item
+                copy.travelLocation = nil
+                return copy
+            }
+        case .failure(let error):
+            googleError = error.localizedDescription
+            if case .googleReconnect? = error as? CalendarConnection.Failure { widgetGoogle = [] }
+            else { widgetGoogle = nil }
+        }
+        journeys.update(sourceEvents)
+        Task { await clocks.refresh(force: true) }
+        if CalendarWidgetCache.update(interval, fixed: try? plannerResult.get(), google: widgetGoogle,
+                                      work: (try? localResult.get())?.calendarItems(in: interval)) {
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSchedule.kind)
+            WidgetCenter.shared.reloadTimelines(ofKind: CalendarWidgetCache.nextKind)
+        }
+        if case .event(let id, let date)? = pendingEvent, day == date {
+            pendingEvent = nil
+            if !revealEvent(id) { dropError = "予定の詳細を取得できませんでした。" }
         }
     }
 
@@ -1105,7 +1239,7 @@ struct DayCalendar: View {
 
     private func fetchGoogle(_ interval: DateInterval) async -> Result<[ScheduleItem], Error> {
         do {
-            return .success(try await CalendarConnection.fetchAll(in: interval))
+            return .success(try await CalendarConnection.fetchAll(in: interval, includeLocations: true))
         } catch { return .failure(error) }
     }
 
@@ -1294,6 +1428,97 @@ private struct CalendarTaskSheet: View {
     }
 }
 
+struct CalendarDurationPicker: View {
+    static let presets = [15, 30, 60, 90]
+    let start: Date
+    let end: Date
+    let selectEnd: (Date) -> Void
+
+    @State private var custom = false
+    @State private var hours = 0
+    @State private var minutes = 0
+
+    static func finish(from start: Date, minutes: Int) -> Date? {
+        guard minutes > 0 else { return nil }
+        return start.addingTimeInterval(Double(minutes) * 60)
+    }
+
+    private static func label(_ value: Int) -> String {
+        let h = value / 60, m = value % 60
+        return (h > 0 ? "\(h)時間" : "") + (m > 0 ? "\(m)分" : "")
+    }
+
+    private var total: Int { Int(end.timeIntervalSince(start) / 60) }
+    private var range: String {
+        let prefix = JapanTime.calendar.isDate(start, inSameDayAs: end) ? "" : JapanTime.date(end) + " "
+        return JapanTime.clock(start) + "〜" + prefix + JapanTime.clock(end)
+    }
+
+    private func apply(_ value: Int) {
+        guard let finish = Self.finish(from: start, minutes: value) else { return }
+        custom = false
+        selectEnd(finish)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("所要時間")
+                Spacer()
+                Button {
+                    let value = min(max(total, 1), 24 * 60 - 1)
+                    hours = value / 60
+                    minutes = value % 60
+                    custom.toggle()
+                } label: {
+                    Label(total > 0 ? Self.label(total) : "時間を指定", systemImage: "clock")
+                }
+                .accessibilityHint("時間と分を指定")
+                .accessibilityIdentifier("calendar-duration-custom")
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { shortcuts }
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { shortcuts }
+            }
+            if custom {
+                // Commit both units at once so an existing task cannot autosave a half-edited duration.
+                HStack {
+                    Picker("時間", selection: $hours) {
+                        ForEach(0..<24, id: \.self) { Text("\($0)時間").tag($0) }
+                    }
+                    Picker("分", selection: $minutes) {
+                        ForEach(0..<60, id: \.self) { Text("\($0)分").tag($0) }
+                    }
+                    Spacer()
+                    Button("適用") { apply(hours * 60 + minutes) }
+                        .disabled(hours == 0 && minutes == 0)
+                }
+                .pickerStyle(.menu)
+            }
+            Text(end > start ? range : "終了は開始より後にしてください。")
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .accessibilityIdentifier("calendar-duration-range")
+        }
+        .buttonStyle(.borderless)
+        .padding(.vertical, 4)
+    }
+
+    private var shortcuts: some View {
+        ForEach(Self.presets, id: \.self) { value in
+            Button { apply(value) } label: {
+                Text(Self.label(value))
+                    .font(.subheadline).fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(total == value ? Color.white : Color.accentColor)
+                    .background(Color.accentColor.opacity(total == value ? 1 : 0.12),
+                                in: RoundedRectangle(cornerRadius: 9))
+            }
+            .accessibilityIdentifier("calendar-duration-\(value)")
+            .accessibilityAddTraits(total == value ? .isSelected : [])
+        }
+    }
+}
+
 struct SchedulePlacement: View {
     let task: TaskPlanning.UnscheduledTask
     let original: ScheduleItem?
@@ -1335,9 +1560,12 @@ struct SchedulePlacement: View {
                     editedDates = true
                     end = value
                 }))
+                CalendarDurationPicker(start: start, end: end) { finish in
+                    editedDates = true
+                    end = finish
+                }
             }
             .disabled(saving || (allowsRescheduling && detail == nil))
-            if end <= start { Text("終了は開始より後にしてください。").foregroundStyle(.secondary) }
             Section("空き時間の候補") {
                 if availabilityDay != day || availability == nil && !availabilityFailed {
                     ProgressView("予定を確認中")
@@ -1512,6 +1740,9 @@ private struct NewCalendarEvent: View {
     @State private var title = ""
     @State private var kind: Kind = .event
     @State private var destination: Destination = .fixed
+    @State private var venue = ""
+    @State private var alarmRule = EventAlarmRule()
+    @State private var pendingGoogleKey: String?
     @State private var fixedDraft: TaskPlanning.FixedEventDraft?
     @State private var eventSaved = false
     @State private var googlePreviewError = false
@@ -1531,10 +1762,9 @@ private struct NewCalendarEvent: View {
     @State private var previewFailed = false
     let didSave: (Date) -> Void
 
-    init(day: Date, proposedStart: Date?, items: [ScheduleItem], didSave: @escaping (Date) -> Void) {
-        let start = proposedStart ?? JapanTime.calendar.startOfDay(for: day).addingTimeInterval(9 * 3600)
-        _start = State(initialValue: start)
-        _end = State(initialValue: start.addingTimeInterval(proposedStart == nil ? 3600 : TaskPlanning.defaultPlacementDuration))
+    init(slot: CalendarEventSlot, items: [ScheduleItem], didSave: @escaping (Date) -> Void) {
+        _start = State(initialValue: slot.start)
+        _end = State(initialValue: slot.end)
         _previewItems = State(initialValue: items)
         self.didSave = didSave
     }
@@ -1549,6 +1779,7 @@ private struct NewCalendarEvent: View {
                 Picker("保存先", selection: $destination) {
                     ForEach(Destination.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+                TextField(destination == .fixed ? "対面の場所（任意・この端末のみ）" : "対面の場所（Googleに保存）", text: $venue)
                 Toggle("タスクにも追加", isOn: $addTask)
                 if addTask {
                     Picker("プロジェクト", selection: $projectID) {
@@ -1563,13 +1794,17 @@ private struct NewCalendarEvent: View {
                 }
             }
             .disabled(saving || fixedDraft != nil || eventSaved)
-            DatePicker("開始", selection: Binding(get: { start }, set: { date in
-                end = date.addingTimeInterval(max(60, end.timeIntervalSince(start)))
-                start = date
-            }))
-            .disabled(saving || fixedDraft != nil || eventSaved)
-            DatePicker("終了", selection: $end)
+            AlarmPicker(title: title, place: venue, values: $alarmRule)
                 .disabled(saving || fixedDraft != nil || eventSaved)
+            Section {
+                DatePicker("開始", selection: Binding(get: { start }, set: { date in
+                    end = date.addingTimeInterval(max(60, end.timeIntervalSince(start)))
+                    start = date
+                }))
+                DatePicker("終了", selection: $end)
+                CalendarDurationPicker(start: start, end: end) { end = $0 }
+            }
+            .disabled(saving || fixedDraft != nil || eventSaved)
             if previewItems?.contains(where: { !$0.allDay && $0.isDeadline != true && $0.start < end && $0.end > start }) == true {
                 Label("既存の予定と重なります", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
@@ -1612,6 +1847,9 @@ private struct NewCalendarEvent: View {
     }
 
     private func loadPreview(in range: DateInterval) async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" { return }
+        #endif
         previewFailed = false
         googlePreviewError = false
         previewItems = nil
@@ -1630,6 +1868,9 @@ private struct NewCalendarEvent: View {
     }
 
     private func loadProjects() async {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" { return }
+        #endif
         do {
             projects = try await ServerTasks.taxonomy().projects
             projectError = false
@@ -1646,30 +1887,60 @@ private struct NewCalendarEvent: View {
         do {
             let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
             let eventTitle = kind == .event ? trimmed : kind.rawValue + "｜" + trimmed
+            let place = venue.trimmingCharacters(in: .whitespacesAndNewlines)
             if !eventSaved {
                 switch destination {
                 case .fixed:
                     if fixedDraft == nil {
                         fixedDraft = try await TaskPlanning.fixedEventDraft(title: eventTitle, start: start, end: end)
+                        var rule = alarmRule
+                        rule.onsite = EventAlarmRule.defaults(eventTitle, place).onsite
+                        fixedDraft?.alarms = rule
                     }
-                    if let fixedDraft { try await TaskPlanning.createFixedEvent(fixedDraft) }
+                    if let fixedDraft {
+                        let id = try await TaskPlanning.createFixedEvent(fixedDraft)
+                        if !place.isEmpty { CalendarJourneyStore.shared.remember(id: "planner-" + id, venue: place) }
+                    }
                 case .google:
-                    try await CalendarConnection.create(title: eventTitle, start: start, end: end, id: creationID)
+                    let key = try await CalendarConnection.create(title: eventTitle, start: start, end: end, id: creationID,
+                                                                   location: place.isEmpty ? nil : place)
+                    if alarmRule != EventAlarmRule() { pendingGoogleKey = key }
                 }
                 eventSaved = true
             }
+            var problems: [String] = []
             if addTask && createdTaskID == nil {
                 var task = TaskItem(id: taskRequestID, title: eventTitle)
                 task.projectID = projectID
                 task.project = projects.first(where: { $0.id == projectID })?.title
                 let draft = submittedTask ?? ServerTasks.Draft(task)
                 submittedTask = draft
-                createdTaskID = try await ServerTasks.create(draft)
+                do {
+                    createdTaskID = try await ServerTasks.create(draft)
+                } catch {
+                    problems.append("タスクの登録結果は未確認です。" + error.localizedDescription)
+                }
+            }
+            if let key = pendingGoogleKey {
+                do {
+                    let feed = try await CalendarAlarmSync.read()
+                    if feed.rules[key] != alarmRule {
+                        try await CalendarAlarmSync.write(key: key, rule: alarmRule, revision: feed.revision)
+                    }
+                    pendingGoogleKey = nil
+                } catch {
+                    problems.append("アラームの設定は未確認です。" + error.localizedDescription)
+                }
+            }
+            Task { await CalendarAlarmSync.shared.refresh(force: true) }
+            if !problems.isEmpty {
+                let taskStatus = createdTaskID == nil ? "" : "タスクも登録済みです。"
+                self.error = (["予定は保存済みです。" + taskStatus] + problems).joined(separator: "\n")
+                return
             }
             didSave(start)
         } catch {
-            let prefix = eventSaved ? "予定は保存済みです。タスクの追加を確認できませんでした。" :
-                destination == .google ? "Googleカレンダーへの保存に失敗しました。" : ""
+            let prefix = destination == .google ? "Googleカレンダーへの保存を確認できませんでした。" : ""
             self.error = prefix + error.localizedDescription
         }
     }

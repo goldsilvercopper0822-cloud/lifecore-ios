@@ -1,8 +1,63 @@
 import XCTest
+import JavaScriptCore
 import WebKit
 @testable import LIFECORE
 
 final class LIFECORETests: XCTestCase {
+    @MainActor
+    func testBundledTravelEngineUsesBothDirectionsAndRespectsSavedLegs() throws {
+        let engine = try XCTUnwrap(Bundle.main.url(forResource: "CalendarRouteEngine", withExtension: "js"))
+        let js = try XCTUnwrap(JSContext())
+        js.evaluateScript(try String(contentsOf: engine, encoding: .utf8))
+        XCTAssertNil(js.exception)
+        let result = js.evaluateScript("""
+        (function(){
+            const at = Date.now()+86400000;
+            const visit = {id:'demo',from:at,to:at+3600000,summary:'対面',location:'新宿駅'};
+            const state = {origin:'東京駅',enabled:true,legs:{}};
+            const first = RouteKit.project([visit],state);
+            if(first.length!==2 || !first.every(x=>x.auto)) return false;
+            for(const leg of first)state.legs[leg.key]={signature:leg.signature,minutes:40};
+            const next = RouteKit.project([visit],state);
+            return next.length===2 && next.every(x=>x.minutes===40 && !x.auto)
+                && next[0].end===at && next[1].start===at+3600000
+                && RouteKit.project([{...visit,summary:'オンライン会議'}],state).length===0;
+        })()
+        """)
+        XCTAssertNil(js.exception)
+        XCTAssertTrue(result?.toBool() == true)
+    }
+
+    @MainActor
+    func testLongPressKeepsTheSelectedWeekColumnAndQuarterHour() throws {
+        let day = try XCTUnwrap(JapanTime.day("2026-12-17"))
+        let other = day.addingTimeInterval(86400)
+        for height: CGFloat in [40, 60, 120] {
+            let slot = try XCTUnwrap(CalendarEmptySlot.slot(day: other, x: 10, y: height * 15.625,
+                                                            width: 90, hourHeight: height))
+            let selected = CalendarEventSlot(day: day, proposedStart: slot.start)
+            XCTAssertEqual(selected.start, other.addingTimeInterval(930 * 60))
+            XCTAssertEqual(selected.end, other.addingTimeInterval(960 * 60))
+            let toolbar = CalendarEventSlot(day: day, proposedStart: nil)
+            XCTAssertEqual(toolbar.start, day.addingTimeInterval(9 * 3600))
+            XCTAssertEqual(toolbar.end, day.addingTimeInterval(10 * 3600))
+            XCTAssertNotEqual(selected.id, CalendarEventSlot(day: day, proposedStart: slot.start).id)
+        }
+    }
+
+    @MainActor
+    func testDurationSelectionKeepsStartAndRollsIntoTomorrow() throws {
+        let day = try XCTUnwrap(JapanTime.day("2026-12-17"))
+        let start = day.addingTimeInterval(1425 * 60)
+        XCTAssertEqual(CalendarDurationPicker.presets, [15, 30, 60, 90])
+        for value in CalendarDurationPicker.presets + [1, 95] {
+            let finish = try XCTUnwrap(CalendarDurationPicker.finish(from: start, minutes: value))
+            XCTAssertEqual(finish.timeIntervalSince(start), Double(value * 60))
+            XCTAssertEqual(JapanTime.dayString(finish), value < 15 ? "2026-12-17" : "2026-12-18")
+        }
+        XCTAssertNil(CalendarDurationPicker.finish(from: start, minutes: 0))
+    }
+
     func testHomeLinksScheduleByTaskIDAndExcludesDeadlineMarkers() throws {
         let start = try XCTUnwrap(JapanTime.day("2026-12-06"))
         let slot = ScheduleItem(id: "task", title: "同名", start: start,
@@ -14,6 +69,18 @@ final class LIFECORETests: XCTestCase {
         XCTAssertEqual([slot, unrelated, deadline].compactMap(HomeData.taskScheduleID), [42])
         XCTAssertNil(HomeData.scheduleLabel(for: []))
         XCTAssertEqual(HomeData.scheduleLabel(for: [slot]), JapanTime.clock(start) + "〜" + JapanTime.clock(slot.end))
+    }
+
+    func testCalendarNamedAlarms() throws {
+        let start = Date(timeIntervalSince1970: 1800000000)
+        func plan(_ rule: EventAlarmRule, _ text: String, _ seconds: Double = 7200) -> [CalendarSignal] {
+            rule.alerts(key: "planner-demo", title: text, start: start, location: "", now: start.addingTimeInterval(-seconds))
+        }
+        XCTAssertEqual(plan(.init(), "対面ミーティング").map { $0.date.timeIntervalSince(start) }.sorted(), [-3600,-300,0])
+        XCTAssertEqual(plan(.init(), "オンライン会議", 120).map(\.title), ["オンライン会議 ｜ 開始"])
+        XCTAssertTrue(plan(.init(before: false, at: false), "打ち合わせ").isEmpty)
+        XCTAssertEqual(plan(.init(onsite: true), "昼食").map(\.title), ["昼食 ｜ 外出準備"])
+        XCTAssertTrue(plan(.init(), "読書").isEmpty)
     }
 
     func testCalendarTaskFiltersSortAcrossFeedsAndKeepDateOnlyTasksThroughTheDueDay() throws {
@@ -292,6 +359,16 @@ final class LIFECORETests: XCTestCase {
                                                               end: start.addingTimeInterval(1)))
     }
 
+    func testCalendarPositionsTodayNearNowAndOtherDaysNearTheFirstEvent() throws {
+        let today = try XCTUnwrap(JapanTime.day("2026-12-15"))
+        let anotherDay = try XCTUnwrap(JapanTime.day("2026-12-16"))
+        let afternoon = today.addingTimeInterval(16 * 3600 + 30 * 60)
+        XCTAssertEqual(DayTimelineLayout.initialHour(on: today, firstEventMinute: 8 * 60, now: afternoon), 15)
+        XCTAssertEqual(DayTimelineLayout.initialHour(on: today, firstEventMinute: nil, now: today), 0)
+        XCTAssertEqual(DayTimelineLayout.initialHour(on: anotherDay, firstEventMinute: 14 * 60, now: afternoon), 13)
+        XCTAssertEqual(DayTimelineLayout.initialHour(on: anotherDay, firstEventMinute: nil, now: afternoon), 8)
+    }
+
     func testTimelineClipsMidnightAndSeparatesOverlappingEvents() throws {
         let day = try XCTUnwrap(JapanTime.day("2026-11-17"))
         let interval = try XCTUnwrap(JapanTime.calendar.dateInterval(of: .day, for: day))
@@ -376,6 +453,12 @@ final class LIFECORETests: XCTestCase {
         let id = try XCTUnwrap(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))
         XCTAssertEqual(AppRoute(url: AppRoute.task(id).url), .task(id))
         XCTAssertEqual(AppRoute(url: AppRoute.today.url), .today)
+        XCTAssertEqual(AppRoute(url: AppRoute.addEvent.url), .addEvent)
+        XCTAssertEqual(AppRoute(url: AppRoute.addTask.url), .addTask)
+        let event = AppRoute.calendarEvent(id: "google:fixture@example.test:event?+&", day: "2026-12-15")
+        XCTAssertEqual(AppRoute(url: event.url), event)
+        XCTAssertNil(AppRoute(url: try XCTUnwrap(URL(string: "lifecore://calendar-event?id=a&day=2026-12-32"))))
+        XCTAssertNil(AppRoute(url: try XCTUnwrap(URL(string: "lifecore://calendar-event?id=a&id=b"))))
         XCTAssertNil(AppRoute(url: try XCTUnwrap(URL(string: "lifecore://task/bad-id"))))
         XCTAssertNil(AppRoute(url: try XCTUnwrap(URL(string: "lifecore://today?next=task"))))
     }

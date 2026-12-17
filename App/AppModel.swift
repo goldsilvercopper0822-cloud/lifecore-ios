@@ -365,8 +365,11 @@ final class AppModel: ObservableObject {
             calendarFetchedAt = nil
             UserDefaults.standard.removeObject(forKey: WatchSnapshot.calendarTimestampKey)
             WidgetSchedule.write([])
+            CalendarWidgetCache.clear()
             syncWatch()
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetSchedule.kind)
+            WidgetCenter.shared.reloadTimelines(ofKind: CalendarWidgetCache.nextKind)
+            WidgetCenter.shared.reloadTimelines(ofKind: CalendarWidgetCache.tasksKind)
             calendarStatus = "接続を解除しました。"
         } catch {
             alert = error.localizedDescription

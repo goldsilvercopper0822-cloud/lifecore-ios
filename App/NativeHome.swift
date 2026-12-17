@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 enum HomeData {
     static func taskScheduleID(for item: ScheduleItem) -> Int? {
@@ -506,7 +507,10 @@ struct NativeHome: View {
     }
 
     private func refreshTodayTasks() async {
-        struct Feed: Decodable { let todayItems: [HomeData.Task] }
+        struct Feed: Decodable {
+            let todayItems: [HomeData.Task]
+            let todayComplete: Bool?
+        }
         #if DEBUG
         if ProcessInfo.processInfo.environment["LIFECORE_NATIVE_HOME_FIXTURE"] == "1" { return }
         #endif
@@ -517,6 +521,12 @@ struct NativeHome: View {
             try Task.checkCancellation()
             guard todayTasksRequest == request else { return }
             todayTasks = feed.todayItems
+            let widgetTasks = todayTasks.filter { $0.stateLabel != "完了" }.prefix(6).map {
+                CalendarWidgetCache.Work(id: $0.id, title: $0.title)
+            }
+            if feed.todayComplete != false, CalendarWidgetCache.saveTasks(widgetTasks, now: .now) {
+                WidgetCenter.shared.reloadTimelines(ofKind: CalendarWidgetCache.tasksKind)
+            }
             todayTasksError = nil
         } catch {
             if !Task.isCancelled, todayTasksRequest == request {
@@ -539,9 +549,15 @@ struct NativeHome: View {
         }
         let request = UUID()
         scheduleRequest = request
-        async let google = try? CalendarConnection.fetchAll(in: interval)
-        async let planner = try? TaskPlanning.plannerEvents(in: interval)
-        async let local = try? TaskPlanning.events(in: interval)
+        let end = JapanTime.calendar.date(byAdding: .day, value: 1, to: interval.end) ?? interval.end
+        let widgetRange = DateInterval(start: interval.start, end: end)
+        async let google: [ScheduleItem]? = {
+            do { return try await CalendarConnection.fetchAll(in: widgetRange) }
+            catch CalendarConnection.Failure.googleReconnect { return [] }
+            catch { return nil }
+        }()
+        async let planner = try? TaskPlanning.plannerEvents(in: widgetRange)
+        async let local = try? TaskPlanning.events(in: widgetRange)
         let (events, frames, feed) = await (google, planner, local)
         guard !Task.isCancelled, scheduleRequest == request else { return }
         if let events { googleSchedule = events }
@@ -549,6 +565,11 @@ struct NativeHome: View {
         if let feed { localSchedule = feed.items.compactMap(\.item) }
         scheduleUnavailable = events == nil || frames == nil || feed == nil
         taskScheduleConfirmed = frames != nil && feed != nil
+        if CalendarWidgetCache.update(widgetRange, fixed: frames, google: events,
+                                      work: feed?.calendarItems(in: widgetRange)) {
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetSchedule.kind)
+            WidgetCenter.shared.reloadTimelines(ofKind: CalendarWidgetCache.nextKind)
+        }
     }
 
     private func refreshSnapshot() async {

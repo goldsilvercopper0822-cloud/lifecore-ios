@@ -114,7 +114,8 @@ final class TopNavigationTests: XCTestCase {
         XCTAssertTrue(event.waitForExistence(timeout: 5))
         let emptyHour = app.staticTexts["calendar-hour-11"]
         XCTAssertTrue(emptyHour.exists)
-        let startPoint = CGPoint(x: event.frame.midX, y: emptyHour.frame.midY + 20)
+        let rowHeight = (emptyHour.frame.minY - hour.frame.minY) / 2
+        let startPoint = CGPoint(x: event.frame.midX, y: emptyHour.frame.minY + rowHeight * 0.375)
         let visibleTimeline = timeline.frame.intersection(app.frame)
         XCTAssertTrue(visibleTimeline.contains(startPoint), "Empty slot is outside \(visibleTimeline): \(startPoint)")
         let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -122,6 +123,21 @@ final class TopNavigationTests: XCTestCase {
         let editor = app.navigationBars["予定を追加"]
         start.press(forDuration: 0.85)
         XCTAssertTrue(editor.waitForExistence(timeout: 5), "A stationary press on the empty slot should open the editor")
+        let range = app.staticTexts["calendar-duration-range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertEqual(range.label, "11:15〜11:45")
+        let ninety = app.buttons["calendar-duration-90"]
+        if !ninety.isHittable { app.swipeUp() }
+        ninety.tap()
+        XCTAssertEqual(range.label, "11:15〜12:45")
+        editor.buttons["キャンセル"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 5))
+        let next = origin.withOffset(CGVector(dx: startPoint.x - app.frame.minX,
+                                              dy: startPoint.y - app.frame.minY + rowHeight * 0.25))
+        next.press(forDuration: 0.85)
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertEqual(range.label, "11:30〜12:00")
         editor.buttons["キャンセル"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 5), "The editor should close before the next swipe")
         // A tall iPad can open with midnight already visible at the bottom of the viewport.

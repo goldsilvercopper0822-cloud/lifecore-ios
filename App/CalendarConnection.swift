@@ -67,7 +67,7 @@ enum CalendarConnection {
         let items: [Calendar]
     }
 
-    static func fetchAll(in interval: DateInterval) async throws -> [ScheduleItem] {
+    static func fetchAll(in interval: DateInterval, includeLocations: Bool = false, forAlarms: Bool = false) async throws -> [ScheduleItem] {
         let calendars: Calendars = try await ServerTasks.send(path: "/api/calendar-app/calendars")
         guard calendars.connected else { throw Failure.googleReconnect }
         let formatter = ISO8601DateFormatter()
@@ -85,7 +85,8 @@ enum CalendarConnection {
                     let selected = calendar.id == calendars.selected
                         || (calendars.selected == "primary" && calendar.primary == true)
                     return try schedules(response, calendar: calendar.id, rawIdentifiers: selected,
-                                         canMove: calendars.writeEnabled && calendar.role == "owner")
+                                         canMove: calendars.writeEnabled && calendar.role == "owner",
+                                         includeLocations: includeLocations, forAlarms: forAlarms)
                 }
             }
             var items: [ScheduleItem] = []
@@ -94,13 +95,15 @@ enum CalendarConnection {
         }
     }
 
-    static func create(title: String, start: Date, end: Date, id: String) async throws {
+    @discardableResult
+    static func create(title: String, start: Date, end: Date, id: String, location: String? = nil) async throws -> String {
         struct Payload: Encodable {
             struct Moment: Encodable { let dateTime: String }
             let summary: String
             let start: Moment
             let end: Moment
             let create_id: String
+            let location: String?
         }
         struct Receipt: Decodable { let id: String }
 
@@ -113,10 +116,11 @@ enum CalendarConnection {
         let formatter = ISO8601DateFormatter()
         let payload = Payload(summary: title.trimmingCharacters(in: .whitespacesAndNewlines),
                               start: .init(dateTime: formatter.string(from: start)),
-                              end: .init(dateTime: formatter.string(from: end)), create_id: id)
+                              end: .init(dateTime: formatter.string(from: end)), create_id: id, location: location)
         let receipt: Receipt = try await ServerTasks.send(path: "/api/calendar-app/events", method: "POST",
             query: [.init(name: "calendar", value: target.id)], body: JSONEncoder().encode(payload))
         guard receipt.id == "lc" + id else { throw Failure.invalidData }
+        return "google:" + target.id + ":" + receipt.id
     }
 
     private static func fetch(_ request: URLRequest) async throws -> [ScheduleItem] {
@@ -160,11 +164,19 @@ enum CalendarConnection {
 
     private struct EventFeed: Decodable {
         struct Event: Decodable {
+            struct Attendee: Decodable {
+                let isSelf: Bool?
+                let responseStatus: String?
+                enum CodingKeys: String, CodingKey { case isSelf = "self", responseStatus }
+            }
+            let status: String?
+            let attendees: [Attendee]?
             let id: String
             let summary: String?
             let etag: String?
             let recurringEventId: String?
             let eventType: String?
+            let location: String?
             let start: Boundary
             let end: Boundary
         }
@@ -181,9 +193,10 @@ enum CalendarConnection {
     }
 
     private static func schedules(_ feed: EventFeed, calendar: String?, rawIdentifiers: Bool,
-                                  canMove: Bool = true) throws -> [ScheduleItem] {
+                                  canMove: Bool = true, includeLocations: Bool = false, forAlarms: Bool = false) throws -> [ScheduleItem] {
         var seen: Set<String> = []
         return try feed.items.compactMap { event in
+            if forAlarms && (event.status == "cancelled" || event.attendees?.contains(where: { $0.isSelf == true && $0.responseStatus == "declined" }) == true) { return nil }
             guard let start = event.start.parsed(), let end = event.end.parsed(), end >= start else {
                 throw Failure.invalidData
             }
@@ -195,11 +208,12 @@ enum CalendarConnection {
                                 end: max(end, start.addingTimeInterval(1)), allDay: event.start.date != nil,
                                 googleCalendar: movable ? calendar : nil,
                                 googleETag: event.etag, googleEventId: rawIdentifiers ? nil : event.id,
-                                googleColorCalendar: calendar)
+                                googleColorCalendar: calendar, travelLocation: includeLocations ? event.location : nil,
+                                alarmSeries: event.recurringEventId.map { "google:" + (calendar ?? "") + ":" + $0 })
         }
     }
 
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    final class NoRedirect: NSObject, URLSessionTaskDelegate {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             completionHandler(nil)

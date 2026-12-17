@@ -8,11 +8,12 @@ enum TaskPlanning {
         let start: String
         let end: String
         let kind = "fixed"
+        var alarms: EventAlarmRule? = nil
 
         enum CodingKeys: String, CodingKey {
             case expectedRevision = "expected_revision"
             case requestID = "request_id"
-            case title, start, end, kind
+            case title, start, end, kind, alarms
         }
     }
 
@@ -24,11 +25,13 @@ enum TaskPlanning {
                                start: formatter.string(from: start), end: formatter.string(from: end))
     }
 
-    static func createFixedEvent(_ draft: FixedEventDraft) async throws {
+    @discardableResult
+    static func createFixedEvent(_ draft: FixedEventDraft) async throws -> String {
         struct Receipt: Decodable { let blockId: String }
         let receipt: Receipt = try await ServerTasks.send(path: "/api/day-planner/fixed", method: "POST",
                                                           body: JSONEncoder().encode(draft))
         guard !receipt.blockId.isEmpty else { throw ServerTasks.Failure.invalidResponse }
+        return receipt.blockId
     }
 
     static let defaultPlacementDuration: TimeInterval = 30 * 60
@@ -253,7 +256,8 @@ enum TaskPlanning {
                                         taskImportant: priority == "高", linkedTaskID: taskId,
                                         fixedPlannerEdit: timeEdit,
                                         taskCompleted: completed ?? workState.map { $0 == "completed" },
-                                        fixedPlannerTitleEdit: standaloneFixed ? fixedEdit : nil)
+                                        fixedPlannerTitleEdit: standaloneFixed ? fixedEdit : nil,
+                                        plannerKind: kind)
                 }
             }
             let items: [Event]

@@ -21,6 +21,9 @@ targets:
       - path: App
         excludes:
           - LIFECORE.entitlements
+          - CalendarRouteEngine.js
+      - path: App/CalendarRouteEngine.js
+        buildPhase: resources
       - Shared
     dependencies:
       - target: LIFECOREWidget
