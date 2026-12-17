@@ -598,8 +598,7 @@ private struct EmptySlotPress: UIViewRepresentable {
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             #if DEBUG
             if event != nil && ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
-                NSLog("CalendarSlot test hit %@ in %@ accepted %d", NSStringFromCGPoint(point),
-                      NSStringFromCGRect(convert(bounds, to: nil)), canStart?(point) == true ? 1 : 0)
+                NSLog("CalendarSlot test hit \(point) in \(convert(bounds, to: nil)) accepted \(canStart?(point) == true)")
             }
             #endif
             return bounds.contains(point) && canStart?(point) == true
@@ -621,7 +620,7 @@ private struct EmptySlotPress: UIViewRepresentable {
             let point = press.location(in: self)
             #if DEBUG
             if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
-                NSLog("CalendarSlot test state %ld at %@", press.state.rawValue, NSStringFromCGPoint(point))
+                NSLog("CalendarSlot test state \(press.state.rawValue) at \(point)")
             }
             #endif
             switch press.state {
