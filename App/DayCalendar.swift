@@ -189,6 +189,7 @@ struct DayCalendar: View {
                     .labelStyle(.iconOnly)
                 Button("予定を追加", systemImage: "plus") { openNewEvent(at: nil) }
                     .labelStyle(.iconOnly)
+                    .accessibilityValue(newEventSlot.map { JapanTime.clock($0.start) } ?? "")
                 Link(destination: LIFECOREPanel.calendar.url) {
                     Label("Webカレンダー", systemImage: "safari").labelStyle(.iconOnly)
                 }
@@ -434,8 +435,8 @@ struct DayCalendar: View {
                     newEventSlot = nil
                     refreshAfterSave(date)
                 }
-                .id(slot.id)
             }
+            .id(slot.id)
         }
         .sheet(item: $placement) { selection in
             NavigationStack {
@@ -1499,6 +1500,7 @@ struct CalendarDurationPicker: View {
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 .accessibilityIdentifier("calendar-duration-range")
         }
+        .accessibilityElement(children: .contain)
         .buttonStyle(.borderless)
         .padding(.vertical, 4)
     }
@@ -1794,8 +1796,6 @@ private struct NewCalendarEvent: View {
                 }
             }
             .disabled(saving || fixedDraft != nil || eventSaved)
-            AlarmPicker(title: title, place: venue, values: $alarmRule)
-                .disabled(saving || fixedDraft != nil || eventSaved)
             Section {
                 DatePicker("開始", selection: Binding(get: { start }, set: { date in
                     end = date.addingTimeInterval(max(60, end.timeIntervalSince(start)))
@@ -1805,6 +1805,8 @@ private struct NewCalendarEvent: View {
                 CalendarDurationPicker(start: start, end: end) { end = $0 }
             }
             .disabled(saving || fixedDraft != nil || eventSaved)
+            AlarmPicker(title: title, place: venue, values: $alarmRule)
+                .disabled(saving || fixedDraft != nil || eventSaved)
             if previewItems?.contains(where: { !$0.allDay && $0.isDeadline != true && $0.start < end && $0.end > start }) == true {
                 Label("既存の予定と重なります", systemImage: "exclamationmark.triangle")
                     .font(.caption).foregroundStyle(.orange)
@@ -1824,6 +1826,7 @@ private struct NewCalendarEvent: View {
             if let error { Text(error).foregroundStyle(.secondary) }
         }
         .navigationTitle("予定を追加")
+        .navigationBarTitleDisplayMode(.inline)
         .environment(\.timeZone, JapanTime.zone)
         .interactiveDismissDisabled(saving)
         .task { await loadProjects() }

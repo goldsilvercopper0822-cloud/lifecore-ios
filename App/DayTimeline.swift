@@ -517,6 +517,7 @@ struct CalendarEmptySlot: View {
             pressed = finished ? nil : selected
             if finished, let selected { add(selected.start) }
         }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topLeading) {
                 if let pressed {
                     RoundedRectangle(cornerRadius: 5)
@@ -604,7 +605,9 @@ private struct EmptySlotPress: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             let point = touch.location(in: self)
-            return bounds.contains(point) && canStart?(point) == true
+            guard bounds.contains(point), canStart?(point) == true else { return false }
+            initialPoint = point
+            return true
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -616,8 +619,8 @@ private struct EmptySlotPress: UIViewRepresentable {
             let point = press.location(in: self)
             switch press.state {
             case .began:
-                initialPoint = point
-                update?(point, false)
+                guard let initialPoint else { return }
+                update?(initialPoint, false)
             case .changed, .ended:
                 if let initialPoint, hypot(point.x - initialPoint.x, point.y - initialPoint.y) <= tolerance {
                     if press.state == .ended {

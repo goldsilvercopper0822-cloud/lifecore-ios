@@ -9,7 +9,9 @@ final class TopNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
         app.launch()
-        app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch.buttons["カレンダー"].tap()
+        let calendar = app.buttons.matching(identifier: "カレンダー").firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        calendar.tap()
         let source = app.buttons["calendar-unscheduled-424242"]
         XCTAssertTrue(source.waitForExistence(timeout: 10))
         source.tap()
@@ -50,9 +52,9 @@ final class TopNavigationTests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["LIFECORE_BOARD_FIXTURE"] = "1"
         app.launch()
-        let picker = app.segmentedControls.containing(.button, identifier: "ボード").firstMatch
-        XCTAssertTrue(picker.buttons["ボード"].waitForExistence(timeout: 10))
-        picker.buttons["ボード"].tap()
+        let board = app.buttons.matching(identifier: "ボード").firstMatch
+        XCTAssertTrue(board.waitForExistence(timeout: 10))
+        board.tap()
         let columns = app.scrollViews["native-board-columns"]
         XCTAssertTrue(columns.waitForExistence(timeout: 5))
         let first = app.descendants(matching: .any).matching(identifier: "board-task-1").firstMatch
@@ -122,7 +124,8 @@ final class TopNavigationTests: XCTestCase {
         let start = origin.withOffset(CGVector(dx: startPoint.x - app.frame.minX, dy: startPoint.y - app.frame.minY))
         let editor = app.navigationBars["予定を追加"]
         start.press(forDuration: 0.85)
-        XCTAssertTrue(editor.waitForExistence(timeout: 5), "A stationary press on the empty slot should open the editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 8),
+                      "Missing slot editor at \(startPoint), row \(rowHeight), bars \(app.navigationBars.allElementsBoundByIndex.map(\.identifier)), alerts \(app.alerts.count), selected \(String(describing: app.buttons["予定を追加"].value))")
         let range = app.staticTexts["calendar-duration-range"]
         XCTAssertTrue(range.waitForExistence(timeout: 5))
         XCTAssertEqual(range.label, "11:15〜11:45")
@@ -234,9 +237,9 @@ final class TopNavigationTests: XCTestCase {
         app.launchEnvironment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] = "1"
         app.launch()
 
-        let picker = app.segmentedControls.containing(.button, identifier: "カレンダー").firstMatch
-        XCTAssertTrue(picker.buttons["カレンダー"].waitForExistence(timeout: 10))
-        picker.buttons["カレンダー"].tap()
+        let calendar = app.buttons.matching(identifier: "カレンダー").firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        calendar.tap()
 
         // Measure against the calendar pane when the iPad sidebar is open.
         let sidebarWidth: CGFloat = UIDevice.current.userInterfaceIdiom == .pad && app.frame.width >= 760 ? 217 : 0

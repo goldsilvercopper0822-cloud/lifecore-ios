@@ -48,4 +48,9 @@ jobs:
             CODE_SIGNING_ALLOWED=NO -only-testing:LIFECORETests \
             -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsFromAnEmptyTimeSlot \
             -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarCardScrollPinchAndTap \
-            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarTaskLeftSwipeOffersCompletion test
+            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarTaskLeftSwipeOffersCompletion test 2>&1 | tee "$RUNNER_TEMP/calendar-tests.log" || {
+              grep -E 'error: |Test Case .*failed' "$RUNNER_TEMP/calendar-tests.log" | head -12 | while read -r message; do
+                echo "::error::${message//'%'/'%25'}"
+              done
+              exit 1
+            }
