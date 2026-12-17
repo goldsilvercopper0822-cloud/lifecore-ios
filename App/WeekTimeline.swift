@@ -203,7 +203,7 @@ struct WeekTimeline: View {
             }
             .padding(.leading, gutter)
         }
-        .background {
+        .overlay(alignment: .topLeading) {
             CalendarEmptySlot(slot: { point in
                 guard point.x >= gutter, point.x < gutter + gridWidth else { return nil }
                 let index = Int((point.x - gutter) / width)

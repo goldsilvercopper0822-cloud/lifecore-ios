@@ -165,19 +165,6 @@ struct DayTimeline: View {
                     }
                 }
                 .frame(width: width - 8, alignment: .leading)
-                .background {
-                    let left = gutter + 8
-                    let available = max(1, width - gutter - 20)
-                    let planWidth = actuals == nil ? available : available / 2
-                    CalendarEmptySlot(slot: { point in
-                        let x = point.x - left
-                        guard x >= 0, x < planWidth,
-                              !CalendarEmptySlot.hasEvent(at: CGPoint(x: x, y: point.y), events: events,
-                                                         planWidth: planWidth, hourHeight: hourHeight) else { return nil }
-                        return CalendarEmptySlot.slot(day: day, x: left, y: point.y,
-                                                      width: planWidth, hourHeight: hourHeight)
-                    }, add: addAt)
-                }
                 .overlay(alignment: .topLeading) {
                     let usableWidth = max(1, width - gutter - 20)
                     ZStack(alignment: .topLeading) {
@@ -203,6 +190,19 @@ struct DayTimeline: View {
                         }
                     }
                     .frame(width: width - 8, height: hourHeight * 24, alignment: .topLeading)
+                }
+                .overlay(alignment: .topLeading) {
+                    let left = gutter + 8
+                    let available = max(1, width - gutter - 20)
+                    let planWidth = actuals == nil ? available : available / 2
+                    CalendarEmptySlot(slot: { point in
+                        let x = point.x - left
+                        guard x >= 0, x < planWidth,
+                              !CalendarEmptySlot.hasEvent(at: CGPoint(x: x, y: point.y), events: events,
+                                                         planWidth: planWidth, hourHeight: hourHeight) else { return nil }
+                        return CalendarEmptySlot.slot(day: day, x: left, y: point.y,
+                                                      width: planWidth, hourHeight: hourHeight)
+                    }, add: addAt)
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     updateDropSurface(.init(frame: frame, gutter: gutter + 8,
@@ -557,27 +557,25 @@ struct CalendarEmptySlot: View {
     }
 }
 
-/// Observes stationary presses on the scroll view while leaving the grid background touch-transparent.
+/// Accept only empty cells. The parent scroll view still handles swipes and zoom.
 private struct EmptySlotPress: UIViewRepresentable {
     let canStart: (CGPoint) -> Bool
     let update: (CGPoint?, Bool) -> Void
 
     func makeUIView(context: Context) -> PressView { PressView() }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PressView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
     func updateUIView(_ view: PressView, context: Context) {
         view.canStart = canStart
         view.update = update
-        view.connect()
-    }
-
-    static func dismantleUIView(_ view: PressView, coordinator: ()) {
-        view.disconnect()
     }
 
     final class PressView: UIView, UIGestureRecognizerDelegate {
         var canStart: ((CGPoint) -> Bool)?
         var update: ((CGPoint?, Bool) -> Void)?
-        private weak var scrollView: UIScrollView?
         private var initialPoint: CGPoint?
         private let tolerance: CGFloat = 10
 
@@ -592,33 +590,19 @@ private struct EmptySlotPress: UIViewRepresentable {
 
         init() {
             super.init(frame: .zero)
-            isUserInteractionEnabled = false
+            addGestureRecognizer(press)
         }
 
         required init?(coder: NSCoder) { nil }
 
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window == nil { disconnect() } else { connect() }
-        }
-
-        func connect() {
-            guard window != nil, scrollView == nil else { return }
-            var ancestor = superview
-            while let view = ancestor {
-                if let scroll = view as? UIScrollView {
-                    scrollView = scroll
-                    scroll.addGestureRecognizer(press)
-                    return
-                }
-                ancestor = view.superview
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            #if DEBUG
+            if event != nil && ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
+                NSLog("CalendarSlot test hit %@ in %@ accepted %d", NSStringFromCGPoint(point),
+                      NSStringFromCGRect(convert(bounds, to: nil)), canStart?(point) == true ? 1 : 0)
             }
-        }
-
-        func disconnect() {
-            scrollView?.removeGestureRecognizer(press)
-            scrollView = nil
-            initialPoint = nil
+            #endif
+            return bounds.contains(point) && canStart?(point) == true
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -635,6 +619,11 @@ private struct EmptySlotPress: UIViewRepresentable {
 
         @objc private func handlePress(_ press: UILongPressGestureRecognizer) {
             let point = press.location(in: self)
+            #if DEBUG
+            if ProcessInfo.processInfo.environment["LIFECORE_CALENDAR_LAYOUT_FIXTURE"] == "1" {
+                NSLog("CalendarSlot test state %ld at %@", press.state.rawValue, NSStringFromCGPoint(point))
+            }
+            #endif
             switch press.state {
             case .began:
                 guard let initialPoint else { return }
