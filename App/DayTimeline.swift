@@ -317,8 +317,18 @@ struct CalendarWorkDrag: ViewModifier {
                 duration: item.end.timeIntervalSince(item.start), open: { openEvent(item) },
                 previewDrag: previewDrag, finishDrag: finishDrag, scheduledStart: item.start))
         } else {
-            Button { openEvent(item) } label: { content }
-                .buttonStyle(.plain)
+            // A SwiftUI button can extend its hit area into the next empty quarter hour.
+            // Share the same bounds and tap/scroll arbitration as movable cards.
+            content
+                .contentShape(Rectangle())
+                .overlay {
+                    CalendarItemPress(open: { openEvent(item) }, move: { _, _ in }, finish: { _ in },
+                                      allowsMove: false)
+                        .accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { openEvent(item) }
         }
     }
 
@@ -343,7 +353,9 @@ private struct CalendarItemPress: UIViewRepresentable {
     let move: (CGPoint, CGPoint) -> Void
     let finish: (CGPoint?) -> Void
 
-    func makeUIView(context: Context) -> TouchView { TouchView() }
+    var allowsMove = true
+
+    func makeUIView(context: Context) -> TouchView { TouchView(allowsMove: allowsMove) }
 
     func updateUIView(_ view: TouchView, context: Context) {
         view.open = open
@@ -358,9 +370,13 @@ private struct CalendarItemPress: UIViewRepresentable {
         private var origin: CGPoint?
         private var moving = false
 
-        init() {
+        init(allowsMove: Bool) {
             super.init(frame: .zero)
             isMultipleTouchEnabled = true
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.delegate = self
+            addGestureRecognizer(tap)
+            guard allowsMove else { return }
             let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
             hold.minimumPressDuration = 0.4
             hold.allowableMovement = 10
@@ -368,12 +384,14 @@ private struct CalendarItemPress: UIViewRepresentable {
             hold.delegate = self
             addGestureRecognizer(hold)
 
-            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
             tap.require(toFail: hold)
-            addGestureRecognizer(tap)
         }
 
         required init?(coder: NSCoder) { nil }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            bounds.contains(touch.location(in: self))
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -567,7 +585,7 @@ private struct EmptySlotPress: UIViewRepresentable {
             let press = UILongPressGestureRecognizer(target: self, action: #selector(handlePress(_:)))
             press.minimumPressDuration = 0.45
             press.allowableMovement = tolerance
-            press.cancelsTouchesInView = false
+            press.cancelsTouchesInView = true
             press.delegate = self
             return press
         }()

@@ -125,7 +125,7 @@ final class TopNavigationTests: XCTestCase {
         let editor = app.navigationBars["予定を追加"]
         start.press(forDuration: 0.85)
         XCTAssertTrue(editor.waitForExistence(timeout: 8),
-                      "Missing slot editor at \(startPoint), row \(rowHeight), bars \(app.navigationBars.allElementsBoundByIndex.map(\.identifier)), alerts \(app.alerts.count), selected \(String(describing: app.buttons["予定を追加"].value))")
+                      "Missing slot editor at \(startPoint), row \(rowHeight), bars \(app.navigationBars.allElementsBoundByIndex.map(\.identifier)), alerts \(app.alerts.count)")
         let range = app.staticTexts["calendar-duration-range"]
         XCTAssertTrue(range.waitForExistence(timeout: 5))
         XCTAssertEqual(range.label, "11:15〜11:45")

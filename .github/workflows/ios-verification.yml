@@ -42,15 +42,16 @@ jobs:
           SIMULATOR_ID: ${{ steps.simulator.outputs.device_id }}
         run: |
           set -euo pipefail
-          xcodebuild -quiet -project LIFECORE.xcodeproj -scheme LIFECORE \
+          xcodebuild -project LIFECORE.xcodeproj -scheme LIFECORE \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" -derivedDataPath build \
             -parallel-testing-enabled NO \
             CODE_SIGNING_ALLOWED=NO -only-testing:LIFECORETests \
             -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarScrollsFromAnEmptyTimeSlot \
             -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarCardScrollPinchAndTap \
-            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarTaskLeftSwipeOffersCompletion test 2>&1 | tee "$RUNNER_TEMP/calendar-tests.log" || {
-              grep -E 'error: |Test Case .*failed' "$RUNNER_TEMP/calendar-tests.log" | head -12 | while read -r message; do
+            -only-testing:LIFECORENavigationTests/TopNavigationTests/testCalendarTaskLeftSwipeOffersCompletion test > "$RUNNER_TEMP/calendar-tests.log" 2>&1 || {
+              grep -m12 -E 'error: |Test Case .*failed|Missing slot editor' "$RUNNER_TEMP/calendar-tests.log" | while read -r message; do
                 echo "::error::${message//'%'/'%25'}"
               done
               exit 1
             }
+          grep -E 'Executed .* tests|Test Case .*testCalendar.* passed' "$RUNNER_TEMP/calendar-tests.log"
